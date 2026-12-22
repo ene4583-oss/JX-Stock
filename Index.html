@@ -53,6 +53,12 @@ input[type=checkbox]{width:20px;min-height:20px;accent-color:#007a62}
 #error{margin:10px 0}
 #message{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:#15233b;color:white;border-radius:12px;padding:12px 18px;z-index:4}
 #message:empty,#labels{display:none}
+.purchase{min-width:0;color:#006d59}
+.purchase summary{cursor:pointer;font-weight:600}
+.ticket{padding:10px 0;border-top:1px solid #cad7d6}
+.ticket .actions{justify-content:start;margin-top:6px}
+@media(min-width:741px){.item.withOrders{grid-template-columns:1.5fr 1fr 1fr 1.6fr 1.6fr}}
+button,label,summary{overflow-wrap:anywhere}
 @media(max-width:740px){
 .item{grid-template-columns:1fr auto;padding:14px;gap:10px}
 .item.head{display:none}
@@ -73,22 +79,22 @@ figure svg{display:block;width:44mm;max-width:100%;margin:auto;height:auto}
 </head>
 <body>
 <header><div class="wrap">
-<div class="row between"><span class="logo"><b>JX</b> Stock</span><div id="actor"></div></div>
+<div class="row between"><span class="logo"><span data-word="JX Stock">JX Stock</span></span><div id="actor"></div></div>
 <nav id="nav"></nav></div></header>
 <form id="login" class="panel" style="width:min(92%,400px);margin:8vh auto;padding:26px">
-<h1>登录库存系统</h1><p class="muted">使用管理员或员工账号</p>
-<label>姓名<input name="username" required autocomplete="username"></label>
-<label>密码<input name="password" type="password" required autocomplete="current-password"></label>
+<h1><span data-word="登录库存系统">登录库存系统</span></h1><p class="muted"><span data-word="使用管理员或员工账号">使用管理员或员工账号</span></p>
+<label><span data-word="姓名">姓名</span><input name="username" required autocomplete="username"></label>
+<label><span data-word="密码">密码</span><input name="password" type="password" required autocomplete="current-password"></label>
 <p class="danger" role="alert" id="loginError"></p>
-<button id="enter" class="primary" style="width:100%;margin-top:14px">登录</button></form>
+<button id="enter" class="primary" style="width:100%;margin-top:14px"><span data-word="登录">登录</span></button></form>
 <main class="wrap" hidden id="app">
 <div class="row between" style="margin-bottom:14px">
-<label class="row" style="margin:0"><input style="width:18px;margin:0" id="auto" type="checkbox" checked onchange="if(this.checked)poll()">自动刷新 · 30 秒</label>
-<small id="sync"></small></div><div id="content">正在读取库存…</div></main>
+<label class="row" style="margin:0"><input style="width:18px;margin:0" id="auto" type="checkbox" checked onchange="if(this.checked)poll()"><span data-word="自动刷新 · 30 秒">自动刷新 · 30 秒</span></label>
+<small id="sync"></small></div><div id="content"><span data-word="正在读取库存…">正在读取库存…</span></div></main>
 <dialog id="modal"><form id="form">
 <div class="row between"><h2 id="title"></h2><button type="button" onclick="modal.close()" aria-label="关闭">×</button></div>
 <div id="fields"></div><p class="danger" id="error" role="alert"></p>
-<button class="primary" style="width:100%" id="save">确认保存</button>
+<button class="primary" style="width:100%" id="save"><span data-word="确认保存">确认保存</span></button>
 </form></dialog>
 <div id="message" role="status"></div><div id="labels"></div>
 <?!= HtmlService.createHtmlOutputFromFile('QR').getContent() ?>
@@ -96,13 +102,50 @@ figure svg{display:block;width:44mm;max-width:100%;margin:auto;height:auto}
 const $=id=>document.getElementById(id)
 const modal=$('modal'), actor=$('actor'), target='<?= target ?>'
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';')
+const groups={
+  '登录':['JX Stock','登录库存系统','使用管理员或员工账号','姓名','密码','登录','正在登录…','管理员','员工','退出'],
+  '库存':['加货','取货','进货','商品','商品种类','商品库存','库存不足','库存健康','显示全部','现有库存','最低','状态','操作','待到货','笔','订货记录','搜索商品名称或编号','暂无符合条件的记录','自动刷新 · 30 秒','刷新','已同步','同步失败，将自动重试','正在读取库存…'],
+  '订单':['记录订单','全部订单','进货（待到货）','操作人','数量','备注 / 单号','确认保存','正在保存…','成功','到货','修改','删除','修改订单','删除订单','确认到货后才会增加库存。','确认后增加库存，订单仅保留在 Google 表格。','确认删除并撤销本单的库存变动？'],
+  '商品与打印':['新增商品','编辑商品','名称','最低数量','商品照片','移除照片','保存后移除','打印选中项','全选当前列表','清空','已选','单独打印','选择商品'],
+  '设置':['界面设置','编辑标签页','编辑界面文字','留空使用原文，保存后所有员工可见。','搜索文字','恢复默认','显示','员工账号','添加员工','已启用','待设置密码','改名 / 改密码','人员设置','员工密码','（留空保持原密码）','删除员工','确认删除员工','？账号将停用，保留历史记录。','更改管理员密码','更改密码','新密码','当前管理员密码','输入新名称，使用箭头排序。取消显示只会隐藏导航入口。库存总览和设置始终保留。','关闭','上移','下移'],
+  '提示':['姓名需为 1–40 个字符','名称需为 1–40 个字符','仅管理员可操作','无效操作','仅进货单可确认到货','只能管理现有员工','标签名称不能重复或超过 20 字','登录已结束','二维码对应的商品不存在','请稍候','请先新增商品','请换一张较小的照片','密码已修改，请重新登录','请选择商品','请从正式部署的网址打印','姓名或密码错误，未设置密码请联系管理员','登录失败次数过多，请五分钟后再试','请重新登录','数量超出范围或库存不足','备注最多 200 字','找不到商品','订单已变更或关闭，请刷新','管理员密码错误','数据已更新，请刷新后重试','姓名已存在','新密码不能为空','请设置员工密码','照片格式或大小错误','密码错误过多，稍后再试']
+}
+let words=new Map(JSON.parse(decodeURIComponent('<?= loginWords ?>')))
+const tr=key=>words.get(key)||key
+const tx=key=>esc(tr(key))
+function message(text){
+  const key=String(text).replace(/^Error: /,'')
+  return words.get(key)||text
+}
+function fixedLabels(){
+  document.querySelectorAll('[data-word]').forEach(el=>el.textContent=tr(el.dataset.word))
+  $('modal').querySelector('[aria-label]').setAttribute('aria-label',tr('关闭'))
+}
+fixedLabels()
+function wordEditor(){
+  return `<small>${tx('留空使用原文，保存后所有员工可见。')}</small><input type="search" style="width:100%" placeholder="${tx('搜索文字')}" oninput="searchWords(this.value)">
+    <div id="dictionary" style="height:40vh;overflow:auto;margin:12px 0">${Object.entries(groups).map(([group,keys])=>
+    `<section><h3>${group}</h3>${keys.map(k=>`<label>${esc(k)}<input data-key="${esc(k)}" maxlength="150" placeholder="${esc(k)}" value="${esc(words.get(k))}"></label>`).join('')}</section>`).join('')}</div>`+
+    btn('恢复默认',"document.querySelectorAll('[data-key]').forEach(el=>el.value='')")
+}
+function searchWords(value){
+  for(const section of $('dictionary').children){
+    let found=false
+    for(const input of section.querySelectorAll('input')){
+      const match=(input.dataset.key+' '+input.value).toLowerCase().includes(value.trim().toLowerCase())
+      input.parentElement.style.display=match?'':'none'
+      found ||= match
+    }
+    section.hidden=!found
+  }
+}
 const tabs=['库存总览','订单记录','编辑商品','打印 QR','设置']
 let s,tab=0,query='',lowOnly=false,filter='',chosen=new Set(),action,timer,busy=false
 const product=id=>s.products.find(p=>p.id===id)
 const low=p=>p.qty<=p.min
-const btn=(label,code,cls='')=>`<button type="button" class="${cls}" onclick="${code}">${label}</button>`
+const btn=(label,code,cls='')=>`<button type="button" class="${cls}" onclick="${code}">${tx(label)}</button>`
 const item=p=>`<div class="product">${p.photo?`<img class="pic" src="${esc(p.photo)}" alt="">`:'<span class="pic">◇</span>'}<div><b>${esc(p.name)}</b><br><small>${p.id.slice(0,8).toUpperCase()}</small></div></div>`
-function toast(msg){clearTimeout(timer);$('message').textContent=msg;timer=setTimeout(()=>$('message').textContent='',4000)}
+function toast(msg){clearTimeout(timer);$('message').textContent=message(msg);timer=setTimeout(()=>$('message').textContent='',4000)}
 let token=''
 function signOut(){
   const old=token
@@ -124,12 +167,12 @@ $('login').onsubmit=async e=>{
   e.preventDefault()
   const form=e.target
   $('enter').disabled=true
-  $('loginError').textContent='正在登录…'
+  $('loginError').textContent=tr('正在登录…')
   try{
     token=await new Promise((ok,fail)=>google.script.run.withSuccessHandler(ok).withFailureHandler(fail).login(form.username.value.trim(),form.password.value))
     form.reset()
     await refresh(true)
-  }catch(err){$('loginError').textContent=err.message}
+  }catch(err){$('loginError').textContent=message(err.message)}
   finally{$('enter').disabled=false}
 }
 async function rpc(a,rev=null){
@@ -144,7 +187,7 @@ async function rpc(a,rev=null){
   }
 }
 function synced(){
-  $('sync').textContent='已同步 '+new Date().toLocaleTimeString('zh-CN',{hour12:false})
+  $('sync').textContent=tr('已同步')+' '+new Date().toLocaleTimeString('zh-CN',{hour12:false})
 }
 let polling=false
 function canPoll(){
@@ -163,17 +206,19 @@ async function poll(){
       update(data)
     }else synced()
   }catch(e){
-    if(s===previous)$('sync').textContent='同步失败，将自动重试'
+    if(s===previous)$('sync').textContent=tr('同步失败，将自动重试')
   }finally{polling=false}
 }
 setInterval(poll,30000)
 document.addEventListener('visibilitychange',poll)
 function update(data){
+  words=new Map(data.words||[])
+  fixedLabels()
   synced()
   s=data
   $('login').hidden=true
   $('app').hidden=false
-  actor.innerHTML=esc(s.me.name)+(s.me.admin?' · 管理员 ':' · 员工 ')+btn('退出','signOut()','primary')
+  actor.innerHTML=esc(s.me.name)+(' · '+tx(s.me.admin?'管理员':'员工')+' ')+btn('退出','signOut()','primary')
   draw()
 }
 async function refresh(first=false){
@@ -192,9 +237,20 @@ async function refresh(first=false){
   }finally{busy=false}
 }
 function go(i){tab=i;query='';lowOnly=false;filter='';draw()}
+function orderActions(o){
+  return ['到货','修改订单','删除订单'].filter(k=>k!=='到货'||o.kind==='进货').map(k=>btn(k.replace('订单',''),`edit('${k}','${o.id}')`,k==='到货'?'primary':'')).join('')
+}
+function purchaseCell(orders){
+  if(!orders.length)return '<div class="purchase">—</div>'
+  const total=orders.reduce((sum,o)=>sum+o.qty,0)
+  return `<details class="purchase"><summary>${tx('待到货')} × ${total} · ${orders.length} ${tx('笔')}</summary>
+    ${orders.map(o=>`<div class="ticket"><b>${tx('数量')} × ${o.qty}</b> · ${esc(o.by)}
+    <br><small>${new Date(o.date).toLocaleString()}<br>${esc(o.note)}</small>
+    <div class="actions">${orderActions(o)}</div></div>`).join('')}</details>`
+}
 function orderRow(o){
   const p=product(o.pid)
-  return `<div class="item">${item(p)}<b>${o.kind==='进货'?'待到货':o.kind} × ${o.qty}</b><div>${esc(o.by)}<br><small>${new Date(o.date).toLocaleString()}<br>${esc(o.note)}</small></div><div class="actions">${['到货','修改订单','删除订单'].filter(k=>k!=='到货'||o.kind==='进货').map(k=>btn(k.replace('订单',''),`edit('${k}','${o.id}')`,k==='到货'?'primary':'')).join('')}</div></div>`
+  return `<div class="item">${item(p)}<b>${tx(o.kind==='进货'?'待到货':o.kind)} × ${o.qty}</b><div>${esc(o.by)}<br><small>${new Date(o.date).toLocaleString()}<br>${esc(o.note)}</small></div><div class="actions">${orderActions(o)}</div></div>`
 }
 function defaultTabs(){return tabs.map((name,id)=>({id,name,hidden:false}))}
 function tabEditor(items){
@@ -202,9 +258,9 @@ function tabEditor(items){
     <small>${tabs[id]}</small>
     <div class="row" style="gap:5px">
       <input style="min-width:80px;flex:1" aria-label="${tabs[id]}名称" required maxlength="20" value="${esc(name)}">
-      <label class="row" style="margin:0;gap:3px;font-size:13px"><input type="checkbox" style="margin:0" ${hidden?'':'checked'} ${id===0||id===4?'disabled':''}>显示</label>
-      <button type="button" aria-label="上移" onclick="moveTab(this,-1)">↑</button>
-      <button type="button" aria-label="下移" onclick="moveTab(this,1)">↓</button>
+      <label class="row" style="margin:0;gap:3px;font-size:13px"><input type="checkbox" style="margin:0" ${hidden?'':'checked'} ${id===0||id===4?'disabled':''}>${tx('显示')}</label>
+      <button type="button" aria-label="${tx('上移')}" onclick="moveTab(this,-1)">↑</button>
+      <button type="button" aria-label="${tx('下移')}" onclick="moveTab(this,1)">↓</button>
     </div></div>`).join('')
 }
 function moveTab(button,direction){
@@ -216,33 +272,27 @@ function draw(){
   if(!s.me.admin)tab=0
   const layout=s.tabs||defaultTabs()
   $('nav').innerHTML=layout.filter(x=>!x.hidden&&(s.me.admin||x.id===0))
-    .map(x=>btn(esc(x.name),'go('+x.id+')',tab===x.id?'active':'')).join('')
+    .map(x=>btn(x.name,'go('+x.id+')',tab===x.id?'active':'')).join('')
   const n=s.products.filter(low).length
   const pending=s.orders.filter(o=>o.kind==='进货').length
   let html=`<div class="row between"><h1>${esc(layout.find(x=>x.id===tab).name)}</h1><div class="row">${btn('刷新','refresh()')}`
-  if(s.me.admin&&tab<=1)html+=btn('＋ 记录订单',"edit('记录订单')",'primary')
+  if(s.me.admin&&tab<=1)html+=btn('记录订单',"edit('记录订单')",'primary')
   if(s.me.admin&&(tab===2||(!tab&&!s.products.length)))html+=btn('新增商品',"edit('新增商品')",'primary')
   if(tab===3)html+=btn('打印选中项','printQR()','primary')
   html+='</div></div>'
   if(!tab)html+=`<div class="cards">
-  <button class="card" onclick="go(0)">商品种类<strong>${s.products.length}</strong></button>
-  <button class="card ${n?'warn':''}" onclick="lowOnly=!lowOnly;draw()">${lowOnly?'显示全部':'库存不足'}<strong>${n}</strong></button>
-  ${s.me.admin?`<button class="card" onclick="go(1);filter='进货';draw()">待到货<strong>${pending}</strong></button>`:`<div class="card">库存健康<strong>${s.products.length-n}</strong></div>`}</div>`
-  if(!tab&&s.me.admin){
-    const orders=s.orders.filter(o=>o.kind==='进货').sort((a,b)=>b.date.localeCompare(a.date))
-    html+=`<section id="purchases"><div class="row between"><h3>订货记录 · 待到货 (${pending})</h3>
-      ${btn('查看全部订货',"go(1);filter='进货';draw()")}</div>
-      <div class="panel" style="max-height:320px;overflow:auto">${orders.map(orderRow).join('')||'<div class="empty">暂无待到货订单</div>'}</div>
-      </section><br><h3>商品库存</h3>`
-  }
+  <button class="card" onclick="go(0)">${tx('商品种类')}<strong>${s.products.length}</strong></button>
+  <button class="card ${n?'warn':''}" onclick="lowOnly=!lowOnly;draw()">${tx(lowOnly?'显示全部':'库存不足')}<strong>${n}</strong></button>
+  ${s.me.admin?`<button class="card" onclick="go(1);filter='进货';draw()">${tx('待到货')}<strong>${pending}</strong></button>`:`<div class="card">${tx('库存健康')}<strong>${s.products.length-n}</strong></div>`}</div>`
+  if(!tab&&s.me.admin)html+='<h3>'+tx('商品库存')+'</h3>'
   if(tab===4){
-    html+='<div class="panel row between" style="padding:20px"><h3>界面设置</h3>'+btn('编辑标签页',"edit('界面设置')")+'</div>'
-    html+='<div class="panel" style="padding:20px"><div class="row between"><h3>员工账号</h3>'+btn('添加员工',"edit('人员设置')")+'</div>'
-    for(const x of s.staff.slice(1))html+=`<div class="row between" style="margin:14px 0"><div>${esc(x.name)}<br><small>${x.enabled?'已启用':'待设置密码'}</small></div><div class="actions">${btn('改名 / 改密码',`edit('人员设置','${x.id}')`)}${btn('删除',`edit('删除员工','${x.id}')`,'danger')}</div></div>`
+    html+='<div class="panel row between" style="padding:20px"><h3>'+tx('界面设置')+'</h3>'+btn('编辑界面文字',"edit('编辑界面文字')",'primary')+btn('编辑标签页',"edit('界面设置')")+'</div>'
+    html+='<div class="panel" style="padding:20px"><div class="row between"><h3>'+tx('员工账号')+'</h3>'+btn('添加员工',"edit('人员设置')")+'</div>'
+    for(const x of s.staff.slice(1))html+=`<div class="row between" style="margin:14px 0"><div>${esc(x.name)}<br><small>${tx(x.enabled?'已启用':'待设置密码')}</small></div><div class="actions">${btn('改名 / 改密码',`edit('人员设置','${x.id}')`)}${btn('删除',`edit('删除员工','${x.id}')`,'danger')}</div></div>`
     html+='</div><br>'+btn('更改管理员密码',"edit('更改密码')")
   }else{
-    html+='<br><div class="row"><input type="search" placeholder="搜索商品名称或编号" value="'+esc(query)+'" oninput="query=this.value;list()">'
-    if(tab===1)html+='<select onchange="filter=this.value;list()">'+['','进货','加货','取货'].map(k=>`<option value="${k}" ${k===filter?'selected':''}>${k==='进货'?'待到货':k||'全部订单'}</option>`).join('')+'</select>'
+    html+='<br><div class="row"><input type="search" placeholder="'+tx('搜索商品名称或编号')+'" value="'+esc(query)+'" oninput="query=this.value;list()">'
+    if(tab===1)html+='<select onchange="filter=this.value;list()">'+['','进货','加货','取货'].map(k=>`<option value="${k}" ${k===filter?'selected':''}>${tx(k==='进货'?'待到货':k||'全部订单')}</option>`).join('')+'</select>'
     if(tab===3)html+=btn('全选当前列表','visible().forEach(p=>chosen.add(p.id));list()')+btn('清空','chosen.clear();list()')+'<span id="count"></span>'
     html+='</div><div class="panel" id="list"></div>'
   }
@@ -260,49 +310,58 @@ function list(){
       rows+=orderRow(o)
     }
   }else{
-    if(tab===3)$('count').textContent='已选 '+chosen.size
+    if(tab===3)$('count').textContent=tr('已选')+' '+chosen.size
+    const showOrders=tab===0&&s.me.admin
+    const pending=new Map()
+    if(showOrders){
+      for(const order of s.orders.filter(o=>o.kind==='进货').sort((a,b)=>b.date.localeCompare(a.date))){
+        if(!pending.has(order.pid))pending.set(order.pid,[])
+        pending.get(order.pid).push(order)
+      }
+    }
     for(const p of visible()){
       const click=k=>`edit('${k}','${p.id}')`
-      const actions=tab===3?`<input aria-label="选择商品" type="checkbox" ${chosen.has(p.id)?'checked':''} onchange="chosen[this.checked?'add':'delete']('${p.id}');list()">`+btn('单独打印',`printQR('${p.id}')`):tab===2?btn('编辑商品',click('编辑商品')):btn('加货',click('加货'))+btn('进货',click('进货'))+btn('取货',click('取货'),'primary')
-      rows+=`<div class="item ${low(p)?'low':''}">${item(p)}<div><strong>${p.qty}</strong> <small>最低 ${p.min}</small></div><div><span class="badge">${low(p)?'库存不足':'库存健康'}</span></div><div class="actions">${actions}</div></div>`
+      const actions=tab===3?`<input aria-label="${tx('选择商品')}" type="checkbox" ${chosen.has(p.id)?'checked':''} onchange="chosen[this.checked?'add':'delete']('${p.id}');list()">`+btn('单独打印',`printQR('${p.id}')`):tab===2?btn('编辑商品',click('编辑商品')):btn('加货',click('加货'))+btn('进货',click('进货'))+btn('取货',click('取货'),'primary')
+      rows+=`<div class="item ${showOrders?"withOrders":""} ${low(p)?'low':''}">${item(p)}<div><strong>${p.qty}</strong> <small>${tx('最低')} ${p.min}</small></div><div><span class="badge">${tx(low(p)?'库存不足':'库存健康')}</span></div>${showOrders?purchaseCell(pending.get(p.id)||[]):""}<div class="actions">${actions}</div></div>`
     }
-    if(rows)rows='<div class="item head"><span>商品</span><span>现有库存</span><span>状态</span><span style="text-align:right">操作</span></div>'+rows
+    if(rows)rows='<div class="item head '+(showOrders?'withOrders':'')+'"><span>'+tx('商品')+'</span><span>'+tx('现有库存')+'</span><span>'+tx('状态')+'</span>'+(showOrders?'<span>'+tx('订货记录')+'</span>':'')+'<span style="text-align:right">'+tx('操作')+'</span></div>'+rows
   }
-  $('list').innerHTML=rows||'<div class="empty">暂无符合条件的记录</div>'
+  $('list').innerHTML=rows||'<div class="empty">'+tx('暂无符合条件的记录')+'</div>'
 }
 function step(q,min){
-  return `<label>数量<div class="step">${btn('−','adjust(-1)')}<input name="qty" id="qty" type="number" inputmode="numeric" min="${min}" max="999999999" value="${q}" required>${btn('+','adjust(1)')}</div></label>`
+  return `<label>${tx('数量')}<div class="step">${btn('−','adjust(-1)')}<input name="qty" id="qty" type="number" inputmode="numeric" min="${min}" max="999999999" value="${q}" required>${btn('+','adjust(1)')}</div></label>`
 }
 function adjust(d){const q=$('qty');q.value=Math.max(+q.min,Math.min(+q.max,(+q.value||0)+d))}
 function edit(type,id=''){
   if(busy)return toast('请稍候')
   const p=product(id),o=s.orders.find(x=>x.id===id)
   action={type,id,pid:p?.id||'',version:o?.version||0,rev:s.rev}
-  $('title').textContent=type
+  $('title').textContent=tr(type)
   $('error').textContent=''
-  let h='<p class="muted">操作人 · '+esc(s.me.name)+'</p>'
+  let h='<p class="muted">'+tx('操作人')+' · '+esc(s.me.name)+'</p>'
   if(type==='记录订单'){
     if(!s.products.length)return toast('请先新增商品')
-    h+='<label>商品<select name="pid">'+s.products.map(x=>`<option value="${x.id}">${esc(x.name)} · ${x.id.slice(0,8)}</option>`).join('')+'</select></label><label>操作<select name="type"><option>取货</option><option>加货</option><option value="进货">进货（待到货）</option></select></label>'
+    h+='<label>'+tx('商品')+'<select name="pid">'+s.products.map(x=>`<option value="${x.id}">${esc(x.name)} · ${x.id.slice(0,8)}</option>`).join('')+'</select></label><label>'+tx('操作')+'<select name="type"><option value="取货">'+tx('取货')+'</option><option value="加货">'+tx('加货')+'</option><option value="进货">'+tx('进货（待到货）')+'</option></select></label>'
   }
   if(p||o)h+=item(p||product(o.pid))
-  if(o)h+='<p>'+o.kind+' × '+o.qty+' · '+esc(o.note)+'</p>'
-  if(type==='界面设置'){
-    h+='<small>输入新名称，使用箭头排序。取消显示只会隐藏导航入口。库存总览和设置始终保留。</small><div id="layout">'+tabEditor(s.tabs||defaultTabs())+'</div>'+btn('恢复默认',"$('layout').innerHTML=tabEditor(defaultTabs())")
+  if(o)h+='<p>'+tx(o.kind)+' × '+o.qty+' · '+esc(o.note)+'</p>'
+  if(type==='编辑界面文字')h+=wordEditor()
+  else if(type==='界面设置'){
+    h+='<small>'+tx('输入新名称，使用箭头排序。取消显示只会隐藏导航入口。库存总览和设置始终保留。')+'</small><div id="layout">'+tabEditor(s.tabs||defaultTabs())+'</div>'+btn('恢复默认',"$('layout').innerHTML=tabEditor(defaultTabs())")
   }else if(type==='删除员工'){
-    h+='<p class="danger">确认删除员工 '+esc(s.staff.find(x=>x.id===id).name)+'？账号将停用，保留历史记录。</p>'
+    h+='<p class="danger">'+tx('确认删除员工')+' '+esc(s.staff.find(x=>x.id===id).name)+tx('？账号将停用，保留历史记录。')+'</p>'
   }else if(type==='人员设置'||type.endsWith('商品')){
     const name=p?.name||s.staff.find(x=>x.id===id)?.name
-    h+='<label>名称<input name="name" required maxlength="40" value="'+esc(name)+'"></label>'
+    h+='<label>'+tx('名称')+'<input name="name" required maxlength="40" value="'+esc(name)+'"></label>'
     if(type==='人员设置'){
       const optional=id&&s.staff.find(x=>x.id===id).enabled
-      h+='<label>员工密码'+(optional?'（留空保持原密码）':'')+'<input type="password" name="next" autocomplete="new-password" '+(optional?'':'required')+'></label>'
-    }else h+=step(p?.qty??0,0)+`<label>最低数量<input name="min" type="number" min="0" value="${p?.min??0}" required></label><label>商品照片<input type="file" accept="image/*" id="photo"></label>`+(p?.photo?btn('移除照片',"action.photo='';$('photo').value='';this.textContent='保存后移除'"):'')
-  }else if(type==='到货')h+='<p>确认后增加库存，订单仅保留在 Google 表格。</p>'
-  else if(type==='删除订单')h+='<p class="danger">确认删除并撤销本单的库存变动？</p>'
-  else if(type==='更改密码')h+='<label>新密码<input name="next" type="password" required autocomplete="new-password"></label>'
-  else h+=(p?'<p>现有库存 '+p.qty+'</p>':'')+(type==='进货'?'<p>确认到货后才会增加库存。</p>':'')+step(o?.qty??1,1)+'<label>备注 / 单号<input name="note" maxlength="200" value="'+esc(o?.note)+'"></label>'
-  if(['界面设置','人员设置','删除员工','更改密码','新增商品','编辑商品','删除订单','修改订单'].includes(type))h+='<label>当前管理员密码<input name="password" type="password" required autocomplete="off"></label>'
+      h+='<label>'+tx('员工密码')+(optional?tx('（留空保持原密码）'):'')+'<input type="password" name="next" autocomplete="new-password" '+(optional?'':'required')+'></label>'
+    }else h+=step(p?.qty??0,0)+`<label>${tx('最低数量')}<input name="min" type="number" min="0" value="${p?.min??0}" required></label><label>${tx('商品照片')}<input type="file" accept="image/*" id="photo"></label>`+(p?.photo?btn('移除照片',"action.photo='';$('photo').value='';this.textContent=tr('保存后移除')"):'')
+  }else if(type==='到货')h+='<p>'+tx('确认后增加库存，订单仅保留在 Google 表格。')+'</p>'
+  else if(type==='删除订单')h+='<p class="danger">'+tx('确认删除并撤销本单的库存变动？')+'</p>'
+  else if(type==='更改密码')h+='<label>'+tx('新密码')+'<input name="next" type="password" required autocomplete="new-password"></label>'
+  else h+=(p?'<p>'+tx('现有库存')+' '+p.qty+'</p>':'')+(type==='进货'?'<p>'+tx('确认到货后才会增加库存。')+'</p>':'')+step(o?.qty??1,1)+'<label>'+tx('备注 / 单号')+'<input name="note" maxlength="200" value="'+esc(o?.note)+'"></label>'
+  if(['编辑界面文字','界面设置','人员设置','删除员工','更改密码','新增商品','编辑商品','删除订单','修改订单'].includes(type))h+='<label>'+tx('当前管理员密码')+'<input name="password" type="password" required autocomplete="off"></label>'
   $('fields').innerHTML=h
 
   modal.showModal()
@@ -324,9 +383,11 @@ $('form').onsubmit=async e=>{
   if(busy)return
   busy=true
   $('save').disabled=true
-  $('error').textContent='正在保存…'
+  $('error').textContent=tr('正在保存…')
   try{
     const a={...action,...Object.fromEntries(new FormData(e.target))}
+    if(a.type==='编辑界面文字')a.words=Array.from($('dictionary').querySelectorAll('input'))
+      .filter(el=>el.value.trim()).map(el=>[el.dataset.key,el.value.trim()])
     if(a.type==='界面设置')a.tabs=Array.from($('layout').children,row=>({
       id:Number(row.dataset.tab),name:row.querySelector('input').value,hidden:!row.querySelector('[type=checkbox]').checked
     }))
@@ -337,8 +398,8 @@ $('form').onsubmit=async e=>{
     if(a.type==='更改密码'){signOut();toast('密码已修改，请重新登录');return}
     update(result)
     modal.close()
-    toast(a.type+'成功')
-  }catch(err){$('error').textContent=err.message}
+    toast(tr(a.type)+' '+tr('成功'))
+  }catch(err){$('error').textContent=message(err.message)}
   finally{busy=false;$('save').disabled=false}
 }
 modal.onclose=()=>$('fields').replaceChildren()

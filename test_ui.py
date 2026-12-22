@@ -1,10 +1,10 @@
 from playwright.sync_api import sync_playwright
-html=open('Index.html').read().replace("<?!= HtmlService.createHtmlOutputFromFile('QR').getContent() ?>",open('QR.html').read()).replace('<?= target ?>','abc')
+html=open('Index.html').read().replace("<?!= HtmlService.createHtmlOutputFromFile('QR').getContent() ?>",open('QR.html').read()).replace('<?= target ?>','abc').replace('<?= loginWords ?>','%5B%5D')
 html=html.replace('<body>', '''<body><script>
 const google={script:{run:{
  withSuccessHandler(fn){this.ok=fn;return this},withFailureHandler(fn){return this},
  login(name){this.ok(name)},logout(){},
- stock(a,rev,t){window.last=a;this.ok({me:{name:t,admin:t==='Alice'},staff:[{id:'a',name:'Alice'},{id:'b',name:'Bob'}],products:[{id:'abc',name:'茶叶',qty:2,min:2}],tabs:a?.tabs,orders:t==='Alice'?[{id:'purchase',pid:'abc',date:'2026-01-01',kind:'进货',by:'Bob',qty:12,note:'PO-123'}]:[],url:'https://example.org/exec'})}
+ stock(a,rev,t){window.last=a;this.ok({me:{name:t,admin:t==='Alice'},staff:[{id:'a',name:'Alice'},{id:'b',name:'Bob'}],products:[{id:'abc',name:'茶叶',qty:2,min:2}],words:a?.words,tabs:a?.tabs,orders:t==='Alice'?[{id:'purchase',pid:'abc',date:'2026-01-01',kind:'进货',by:'Bob',qty:12,note:'PO-123'},{id:'second',pid:'abc',date:'2026-01-02',kind:'进货',by:'Alice',qty:3,note:'PO-456'}]:[],url:'https://example.org/exec'})}
 }}}
 window.print=()=>window.printed=true
 </script>''')
@@ -42,9 +42,23 @@ with sync_playwright() as w:
  assert p.locator('#login').is_visible()
  login('Alice')
  p.click('dialog button[aria-label=关闭]')
- assert 'PO-123' in p.inner_text('#purchases')
- p.click('#purchases .primary')
+ assert p.locator('.withOrders summary').count()==1
+ assert '15 · 2 笔' in p.inner_text('.withOrders summary')
+ p.click('.withOrders summary')
+ assert 'PO-123' in p.inner_text('details.purchase')
+ p.click('details.purchase .primary')
  assert '确认后增加库存' in p.inner_text('dialog')
+ p.click('dialog button[aria-label=关闭]')
+ p.click('#nav >> text=设置')
+ p.click('text=编辑界面文字')
+ p.fill('dialog input[type=search]','取货')
+ p.fill('[data-key=取货]','Ambil <2>')
+ p.fill('dialog [name=password]','test')
+ p.click('#save')
+ p.click('#nav >> text=库存总览')
+ p.click('text=Ambil <2>')
+ assert p.inner_text('#title')=='Ambil <2>'
+ assert p.evaluate("action.type==='取货'")
  p.click('dialog button[aria-label=关闭]')
  p.click('#nav >> text=设置')
  p.click('text=编辑标签页')

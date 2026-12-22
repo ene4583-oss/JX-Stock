@@ -112,7 +112,7 @@ const view=employeeCall(null)
 assert.equal(view.orders.length+view.staff.length,0)
 assert.equal(view.me.admin,false)
 assert(state.orders.length>0)
-for(const type of ['界面设置','修改订单','删除订单','到货','人员设置','删除员工','更改密码','编辑商品','新增商品']){
+for(const type of ['编辑界面文字','界面设置','修改订单','删除订单','到货','人员设置','删除员工','更改密码','编辑商品','新增商品']){
   assert.throws(()=>employeeCall({type,actor:'a',password:'new-test-pw'}),/仅管理员/)
 }
 employeeCall({type:'取货',actor:'a',pid,qty:1,note:''})
@@ -162,3 +162,9 @@ saveLayout(layout)
 assert.equal(JSON.stringify(ctx.stock(null,null,token).tabs),JSON.stringify(layout))
 assert.equal(rows.at(-1)[2],'界面设置')
 console.log('Saved navigation passed')
+const words=[['取货','Ambil'],['登录','Login']]
+run('编辑界面文字',{words,password:'new-test-pw'})
+assert.equal(JSON.stringify(ctx.stock(null,null,token).words),JSON.stringify(words))
+assert.deepEqual(JSON.parse(props.loginWords),[words[1]])
+assert.throws(()=>run('编辑界面文字',{words,password:'bad'}),/密码错误/)
+console.log('Interface wording passed')
