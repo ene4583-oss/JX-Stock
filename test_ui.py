@@ -4,14 +4,15 @@ html=html.replace('<body>', '''<body><script>
 const google={script:{run:{
  withSuccessHandler(fn){this.ok=fn;return this},withFailureHandler(fn){return this},
  login(name){this.ok(name)},logout(){},
- stock(a,rev,t){window.last=a;if(a?.type==='编辑公司资料')window.companyData={name:a.name,logo:a.logo};this.ok({brand:window.companyData,me:{name:t,admin:t==='Alice'},staff:[{id:'a',name:'Alice'},{id:'b',name:'Bob'}],products:[{id:'abc',name:'茶叶',price:12.5,qty:2,min:2}],words:a?.words,tabs:a?.tabs,orders:t==='Alice'?[{id:'purchase',pid:'abc',date:'2026-01-01',kind:'进货',by:'Bob',qty:12,note:'PO-123'},{id:'second',pid:'abc',date:'2026-01-02',kind:'进货',by:'Alice',qty:3,note:'PO-456'}]:[],url:'https://example.org/exec'})}
+ stock(a,rev,t){window.last=a;if(a?.type==='编辑公司资料')window.companyData={name:a.name,logo:a.logo};this.ok({brand:window.companyData,me:{name:t,admin:t==='Alice'},staff:[{id:'a',name:'Alice'},{id:'b',name:'Bob'}],products:[{id:'abc',code:'001',name:'茶叶',price:12.5,qty:2,min:2}],words:a?.words,tabs:a?.tabs,orders:t==='Alice'?[{id:'purchase',pid:'abc',date:'2026-01-01',kind:'进货',by:'Bob',qty:12,note:'PO-123'},{id:'second',pid:'abc',date:'2026-01-02',kind:'进货',by:'Alice',qty:3,note:'PO-456'}]:[],url:'https://example.org/exec'})}
 }}}
 window.print=()=>window.printed=true
 </script>''')
 with sync_playwright() as w:
  b=w.chromium.launch(executable_path='/usr/bin/chromium',args=['--no-sandbox'])
  p=b.new_page(viewport={'width':375,'height':812})
- p.on('pageerror',lambda e:print(e))
+ errors=[]
+ p.on('pageerror',lambda e:errors.append(str(e)))
  p.set_default_timeout(2500)
  p.clock.install()
  p.set_content(html)
@@ -43,6 +44,19 @@ with sync_playwright() as w:
  assert p.locator('#login').is_visible()
  login('Alice')
  p.click('dialog button[aria-label=关闭]')
+ p.evaluate("s.products.push({id:'old-id-coffee',name:'Black Coffee',code:'002',qty:5,min:1});draw()")
+ for label in ['库存总览','编辑商品','打印 QR','订单记录']:
+  p.get_by_role('navigation').get_by_text(label,exact=True).click()
+  search=p.locator('#productSearch')
+  for keyword in ['不存在','002','001','01','1','茶 叶','００１','BLACKcoffee','old-id','']:
+   search.fill(keyword)
+   result=p.inner_text('#list')
+   assert ('茶叶' in result)==(keyword in ('001','01','1','茶 叶','００１','')), (label,keyword,result)
+   assert ('Black Coffee' in result)==(label!='订单记录' and keyword in ('002','BLACKcoffee','old-id',''))
+ search.fill('po-456')
+ assert p.locator('#list .product').count()==1
+ p.click('#nav >> text=库存总览')
+ p.evaluate("s.products.pop();draw()")
  assert p.locator('.withOrders summary').count()==1
  assert '15 · 2 笔' in p.inner_text('.withOrders summary')
  p.click('.withOrders summary')
@@ -117,4 +131,10 @@ with sync_playwright() as w:
  p.click('text=已删除商品')
  p.click('text=恢复商品')
  assert '原二维码' in p.inner_text('dialog')
+ p.click('dialog button[aria-label=关闭]')
+ p.fill('#productSearch','999')
+ assert p.locator('#list .product').count()==0
+ p.fill('#productSearch','001')
+ assert p.locator('#list .product').count()==1
+ assert not errors,errors
  print('Mobile UI passed')

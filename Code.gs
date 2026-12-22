@@ -96,7 +96,7 @@ function admin_(pw) {
 function write_(sh,name,type,p,delta,o,data) {
   if(!p)sh=linkedSheet_(sh,'settingsId')||sh
   const safe = s=>s ? "'"+s : ''
-  sh.appendRow([new Date(),safe(name),type,p?.id||'',safe(p?.name),delta,p?.qty??'',o?.id||'',o?.qty??'',safe(o?.note),JSON.stringify(data),p?.min??'',safe(data.person),data.p?.photo===undefined?'':'是'])
+  sh.appendRow([new Date(),safe(name),type,safe(p?.code),safe(p?.name),delta,p?.qty??'',o?.id||'',o?.qty??'',safe(o?.note),JSON.stringify(data),p?.min??'',safe(data.person),data.p?.photo===undefined?'':'是'])
   SpreadsheetApp.flush()
 }
 function read_(sh,staffOnly=false) {
@@ -117,6 +117,8 @@ function read_(sh,staffOnly=false) {
   return s
 }
 // A successful append uses the same state transition as historical replay.
+// Ledger creation order includes archived items. Keep UUIDs for QR and order links.
+function productNumber_(index){return String(index+1).padStart(3,'0')}
 function applyEvent_(s,d){
   if(d.brand)s.brand=d.brand
   if(d.words)s.words=d.words
@@ -124,7 +126,7 @@ function applyEvent_(s,d){
   if(d.staff)s.staff=d.staff
   if(d.p){
     let p=s.products.find(x=>x.id===d.p.id)
-    if(!p){p={};s.products.push(p)}
+    if(!p){p={code:productNumber_(s.products.length)};s.products.push(p)}
     Object.assign(p,d.p)
   }
   if(d.o){
@@ -216,7 +218,7 @@ function change_(sh,s,a) {
     }
     data.p={archived:type==='删除商品'}
   }else if(type==='新增商品'||type==='编辑商品'){
-    if(type==='新增商品') p={id:Utilities.getUuid(),qty:0}
+    if(type==='新增商品') p={id:Utilities.getUuid(),code:productNumber_(s.products.length),qty:0}
     check_(p,'找不到商品')
     delta=number_(a.qty,0)-p.qty
     p.name=label_(a.name)
@@ -260,7 +262,7 @@ function change_(sh,s,a) {
   if(p){
     check_(!p.archived||type==='恢复商品','商品已删除，请先恢复商品')
     p.qty=number_(p.qty+delta,0)
-    data.p={...data.p,id:p.id,qty:p.qty}
+    data.p={...data.p,id:p.id,code:p.code,qty:p.qty}
   }
   write_(sh,actor.name,type,p,delta,o,data)
   applyEvent_(s,data)
@@ -348,7 +350,7 @@ function stock(a,knownRev,token){
             const row=sh.getLastRow()
             const record=sh.getRange(row,1,1,11).getValues()[0]
             const photo=s.products.find(p=>p.id===changed.id)?.photo
-            writeReport_(report,row,[reportRow_(record,photo)])
+            writeReport_(report,row,[reportRow_(record,photo,changed.code)])
             if(photo)putPhoto_(report,row,photo)
           }
           SpreadsheetApp.flush()
@@ -461,7 +463,7 @@ function events_(sh){
 }
 function priceTable_(sheet,products){
   const values=products.filter(p=>!p.archived).map(p=>[
-    "'"+p.name,p.price??'',p.id,p.qty
+    "'"+p.name,p.price??'',p.code,p.qty
   ])
   const heading=sheet.getRange(1,4).getValue()
   if(!heading){
@@ -471,6 +473,7 @@ function priceTable_(sheet,products){
   const old=sheet.getLastRow()
   if(values.length+1>sheet.getMaxRows())sheet.insertRowsAfter(sheet.getMaxRows(),values.length+1-sheet.getMaxRows())
   if(values.length){
+    sheet.getRange(2,3,values.length,1).setNumberFormat('@')
     sheet.getRange(2,1,values.length,4).setValues(values)
     sheet.getRange(2,2,values.length,1).setNumberFormat('"RM" #,##0.00')
   }
@@ -559,7 +562,7 @@ function operationSheet_(sh){
   return report
 }
 
-function reportRow_(row,photo){
+function reportRow_(row,photo,code){
   const [time,by,type,pid,name,delta,qty,orderId,amount,note,raw]=row
   const event=JSON.parse(raw||'{}')
   const kind=event.o?.kind
@@ -567,7 +570,7 @@ function reportRow_(row,photo){
   const operation=kind&&['修改订单','删除订单'].includes(type)?type+' · '+label(kind):label(type)
   const text=value=>value?"'"+value:''
   return [time,text(by),operation,text(name),photo?'':'无照片',amount===''?Math.abs(delta):amount,
-    delta,qty,text(note),orderId,pid]
+    delta,qty,text(note),orderId,code||pid]
 }
 
 function putPhoto_(sheet,row,photo){
@@ -584,6 +587,7 @@ function putPhoto_(sheet,row,photo){
 function writeReport_(report,start,rows){
   const last=start+rows.length-1
   if(last>report.getMaxRows())report.insertRowsAfter(report.getMaxRows(),last-report.getMaxRows())
+  report.getRange(start,11,rows.length,1).setNumberFormat('@')
   report.getRange(start,1,rows.length,11).setValues(rows)
   report.getRange(start,1,rows.length,1).setNumberFormat('yyyy-mm-dd hh:mm:ss')
   report.setRowHeights(start,rows.length,64)
@@ -612,14 +616,15 @@ function syncReports_(){
       const state=read_(sh)
       priceTable_(prices,state.products)
       const count=sh.getLastRow()-1
+      const codes=new Map(state.products.map(p=>[p.id,p.code]))
       const images=new Map()
       if(count){
         const rows=sh.getRange(2,1,count,11).getValues().map((row,i)=>{
           const p=JSON.parse(row[10]||'{}').p
           if(p?.photo!==undefined)images.set(p.id,p.photo)
-          const photo=images.get(row[3])
+          const photo=images.get(p?.id)
           if(photo)photos.push({row:i+2,photo})
-          return reportRow_(row,photo)
+          return reportRow_(row,photo,codes.get(p?.id))
         })
         writeReport_(report,2,rows)
       }
@@ -645,7 +650,7 @@ function updatePriceStock_(sheet,products,change,type){
   const count=sheet.getLastRow()-1
   if(!['新增商品','编辑商品','删除商品','恢复商品'].includes(type) &&
       count>0 && sheet.getRange(1,4).getValue()==='当前库存'){
-    const index=sheet.getRange(2,3,count,1).getValues().findIndex(([id])=>id===change.id)
+    const index=sheet.getRange(2,3,count,1).getValues().findIndex(([id])=>String(id)===change.code)
     if(index>=0){
       sheet.getRange(index+2,4).setValue(change.qty)
       return

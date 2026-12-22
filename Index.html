@@ -140,7 +140,7 @@ function searchWords(value){
   for(const section of $('dictionary').children){
     let found=false
     for(const input of section.querySelectorAll('input')){
-      const match=(input.dataset.key+' '+input.value).toLowerCase().includes(value.trim().toLowerCase())
+      const match=[input.dataset.key,input.value].some(text=>normalized(text).includes(normalized(value)))
       input.parentElement.style.display=match?'':'none'
       found ||= match
     }
@@ -152,7 +152,7 @@ let s,tab=0,query='',lowOnly=false,filter='',chosen=new Set(),action,timer,busy=
 const product=id=>s.products.find(p=>p.id===id)||s.archived?.find(p=>p.id===id)
 const low=p=>p.qty<=p.min
 const btn=(label,code,cls='')=>`<button type="button" class="${cls}" onclick="${code}">${tx(label)}</button>`
-const item=p=>`<div class="product">${p.photo?`<img class="pic" src="${esc(p.photo)}" alt="">`:'<span class="pic">◇</span>'}<div><b>${esc(p.name)}</b><br><strong style="color:#007259">${p.price==null?tx('未设置'):'RM '+p.price.toFixed(2)}</strong><br><small>${p.id.slice(0,8).toUpperCase()}</small></div></div>`
+const item=p=>`<div class="product">${p.photo?`<img class="pic" src="${esc(p.photo)}" alt="">`:'<span class="pic">◇</span>'}<div><b>${esc(p.name)}</b><br><strong style="color:#007259">${p.price==null?tx('未设置'):'RM '+p.price.toFixed(2)}</strong><br><small>${esc(p.code)}</small></div></div>`
 function toast(msg){clearTimeout(timer);$('message').textContent=message(msg);timer=setTimeout(()=>$('message').textContent='',4000)}
 let token=''
 function signOut(){
@@ -303,22 +303,39 @@ function draw(){
     for(const x of s.staff.slice(1))html+=`<div class="row between" style="margin:14px 0"><div>${esc(x.name)}<br><small>${tx(x.enabled?'已启用':'待设置密码')}</small></div><div class="actions">${btn('改名 / 改密码',`edit('人员设置','${x.id}')`)}${btn('删除',`edit('删除员工','${x.id}')`,'danger')}</div></div>`
     html+='</div><br>'+btn('更改管理员密码',"edit('更改密码')")
   }else{
-    html+='<br><div class="row"><input type="search" placeholder="'+tx('搜索商品名称或编号')+'" value="'+esc(query)+'" oninput="query=this.value;list()">'
-    if(tab===1)html+='<select onchange="filter=this.value;list()">'+['','进货','加货','取货'].map(k=>`<option value="${k}" ${k===filter?'selected':''}>${tx(k==='进货'?'待到货':k||'全部订单')}</option>`).join('')+'</select>'
-    if(tab===3)html+=btn('全选当前列表','visible().forEach(p=>chosen.add(p.id));list()')+btn('清空','chosen.clear();list()')+'<span id="count"></span>'
+    html+='<br><div class="row"><input type="search" placeholder="'+tx('搜索商品名称或编号')+'" value="'+esc(query)+'" id="productSearch">'
+    if(tab===1)html+='<select onchange="filter=this.value;renderList()">'+['','进货','加货','取货'].map(k=>`<option value="${k}" ${k===filter?'selected':''}>${tx(k==='进货'?'待到货':k||'全部订单')}</option>`).join('')+'</select>'
+    if(tab===3)html+=btn('全选当前列表','visible().forEach(p=>chosen.add(p.id));renderList()')+btn('清空','chosen.clear();renderList()')+'<span id="count"></span>'
     html+='</div><div class="panel" id="list"></div>'
   }
   $('content').innerHTML=html
-  if(tab!==4)list()
+  if(tab!==4){
+    $('productSearch').addEventListener('input',event=>{
+      query=event.target.value
+      renderList()
+    })
+    renderList()
+  }
 }
-function matches(p){return (p.name+' '+p.id).toLowerCase().includes(query.trim().toLowerCase())}
+function normalized(text){
+  return String(text??'').normalize('NFKC').toLowerCase().replace(/\s+/g,'')
+}
+function matches(p,order){
+  const key=normalized(query)
+  if(!key)return true
+  const digits=key.replace(/^#/,'')
+  if(/^\d+$/.test(digits)&&digits.padStart(3,'0')===p.code)return true
+  if(normalized(p.name).includes(key))return true
+  if(key.length>=4 && normalized(p.id).startsWith(key))return true
+  return !!order && [order.by,order.id,order.note].some(v=>normalized(v).includes(key))
+}
 function visible(){return (tab===2&&filter==="archived"?s.archived||[]:s.products).filter(p=>matches(p)&&(!lowOnly||low(p)))}
-function list(){
+function renderList(){
   let rows=''
   if(tab===1){
     for(const o of s.orders){
       const p=product(o.pid)
-      if(!matches(p)||(filter&&o.kind!==filter))continue
+      if(!matches(p,o)||(filter&&o.kind!==filter))continue
       rows+=orderRow(o)
     }
   }else{
@@ -333,7 +350,7 @@ function list(){
     }
     for(const p of visible()){
       const click=k=>`edit('${k}','${p.id}')`
-      const actions=tab===3?`<input aria-label="${tx('选择商品')}" type="checkbox" ${chosen.has(p.id)?'checked':''} onchange="chosen[this.checked?'add':'delete']('${p.id}');list()">`+btn('单独打印',`printQR('${p.id}')`):tab===2?
+      const actions=tab===3?`<input aria-label="${tx('选择商品')}" type="checkbox" ${chosen.has(p.id)?'checked':''} onchange="chosen[this.checked?'add':'delete']('${p.id}');renderList()">`+btn('单独打印',`printQR('${p.id}')`):tab===2?
         (p.archived?btn('恢复商品',click('恢复商品'),'primary'):btn('编辑商品',click('编辑商品'))+btn('删除商品',click('删除商品'),'danger')):
         btn('加货',click('加货'))+btn('进货',click('进货'))+btn('取货',click('取货'),'primary')
       rows+=`<div class="item ${showOrders?"withOrders":""} ${low(p)?'low':''}">${item(p)}<div><strong>${p.qty}</strong> <small>${tx('最低')} ${p.min}</small></div><div><span class="badge">${tx(low(p)?'库存不足':'库存健康')}</span></div>${showOrders?purchaseCell(pending.get(p.id)||[]):""}<div class="actions">${actions}</div></div>`
@@ -355,7 +372,7 @@ function edit(type,id=''){
   let h='<p class="muted">'+tx('操作人')+' · '+esc(s.me.name)+'</p>'
   if(type==='记录订单'){
     if(!s.products.length)return toast('请先新增商品')
-    h+='<label>'+tx('商品')+'<select name="pid">'+s.products.map(x=>`<option value="${x.id}">${esc(x.name)} · ${x.id.slice(0,8)}</option>`).join('')+'</select></label><label>'+tx('操作')+'<select name="type"><option value="取货">'+tx('取货')+'</option><option value="加货">'+tx('加货')+'</option><option value="进货">'+tx('进货（待到货）')+'</option></select></label>'
+    h+='<label>'+tx('商品')+'<select name="pid">'+s.products.map(x=>`<option value="${x.id}">${esc(x.name)} · ${esc(x.code)}</option>`).join('')+'</select></label><label>'+tx('操作')+'<select name="type"><option value="取货">'+tx('取货')+'</option><option value="加货">'+tx('加货')+'</option><option value="进货">'+tx('进货（待到货）')+'</option></select></label>'
   }
   if(p||o)h+=item(p||product(o.pid))
   if(o)h+='<p>'+tx(o.kind)+' × '+o.qty+' · '+esc(o.note)+'</p>'
@@ -454,7 +471,7 @@ function printQR(id){
   $('labels').innerHTML=products.map(p=>{
     const qr=qrcode(0,'M')
     qr.addData(s.url+'?p='+p.id);qr.make()
-    return '<figure>'+qr.createSvgTag({cellSize:4,margin:16,scalable:true})+'<b>'+esc(p.name)+'</b><br>'+p.id.slice(0,8)+'</figure>'
+    return '<figure>'+qr.createSvgTag({cellSize:4,margin:16,scalable:true})+'<b>'+esc(p.name)+'</b><br>'+esc(p.code)+'</figure>'
   }).join('')
   window.print()
 }
