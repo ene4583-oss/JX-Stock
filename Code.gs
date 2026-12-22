@@ -1,0 +1,151 @@
+function doGet(e) {
+  const t = HtmlService.createTemplateFromFile('Index')
+  t.target = String(e.parameter.p || '').replace(/[^a-z0-9-]/gi,'')
+  return t.evaluate().setTitle('JX Stock · 库存管理').addMetaTag('viewport','width=device-width, initial-scale=1')
+}
+
+function check_(condition, message) {
+  if (!condition) throw Error(message)
+}
+function digest_(pw) {
+  return Utilities.base64Encode(Utilities.computeHmacSha256Signature(pw, PropertiesService.getScriptProperties().getProperty('key')))
+}
+function setup_() {
+  const db = SpreadsheetApp.getActiveSpreadsheet()
+  const ui = SpreadsheetApp.getUi()
+  const person = ui.prompt('首位管理员姓名').getResponseText().trim()
+  const pw = ui.prompt('设置管理员密码（至少 10 位，输入时可见）').getResponseText()
+  const props = PropertiesService.getScriptProperties()
+  check_(!props.getProperty('db') && !db.getSheetByName('流水'),'已初始化或流水表已存在')
+  check_(person && person.length<=40 && pw.length>=10 && pw.length<=128,'请检查姓名和密码长度')
+  const sh = db.insertSheet('流水')
+  sh.appendRow(['时间','操作人','动作','商品ID','商品','变动','结存','订单ID','订单数量','备注','数据','最低库存','人员变更','更新照片'])
+  sh.setFrozenRows(1)
+  sh.hideColumns(11)
+  props.setProperties({db:db.getId(),key:Utilities.getUuid()+Utilities.getUuid()})
+  props.setProperty('hash',digest_(pw))
+  write_(sh,person,'初始化',null,0,null,{staff:[{id:Utilities.getUuid(),name:person}]})
+}
+function admin_(pw) {
+  const props = PropertiesService.getScriptProperties()
+  const until = Number(props.getProperty('until'))
+  check_(!(until>Date.now() && until-Date.now()<=300000 && Number(props.getProperty('fails'))>=5),'密码错误过多，稍后再试')
+  if (!pw || digest_(pw)!==props.getProperty('hash')) {
+    const fails = until>Date.now()?Number(props.getProperty('fails'))+1:1
+    props.setProperties({fails:String(fails),until:String(Date.now()+300000)})
+    throw Error('管理员密码错误')
+  }
+  props.setProperty('fails','0')
+}
+function write_(sh,name,type,p,delta,o,data) {
+  const safe = s=>s ? "'"+s : ''
+  sh.appendRow([new Date(),safe(name),type,p?.id||'',safe(p?.name),delta,p?.qty??'',o?.id||'',o?.qty??'',safe(o?.note),JSON.stringify(data),p?.min??'',safe(data.person),data.p?.photo===undefined?'':'是'])
+  SpreadsheetApp.flush()
+}
+function read_(sh) {
+  const s={products:[],orders:[],staff:[],rev:sh.getLastRow()}
+  for(const [raw] of sh.getRange(2,11,s.rev-1,1).getValues()){
+    const d=JSON.parse(raw)
+    if(d.staff) s.staff=d.staff
+    if(d.p){
+      let p=s.products.find(x=>x.id===d.p.id)
+      if(!p){p={};s.products.push(p)}
+      Object.assign(p,d.p)
+    }
+    if(d.o){
+      s.orders=s.orders.filter(x=>x.id!==d.o.id)
+      if(!d.closed) s.orders.unshift(d.o)
+    }
+  }
+  return s
+}
+function number_(n,min=1) {
+  check_(Number.isSafeInteger(n)&&n>=min&&n<=999999999,'数量超出范围或库存不足')
+  return n
+}
+function label_(v) {
+  check_(typeof v==='string'&&v.trim()&&v.length<=40,'名称需为 1–40 个字符')
+  return v.trim()
+}
+function change_(sh,s,a) {
+  const actor=s.staff.find(x=>x.id===a.actor)
+  check_(actor,'请选择操作人员')
+  const type=a.type
+  const data={actor:actor.id}
+  let p=s.products.find(x=>x.id===a.pid),o,delta=0
+  if(['修改订单','删除订单','编辑商品','新增商品','人员设置','更改密码'].includes(type)){
+    admin_(a.password)
+    check_(s.rev===a.rev,'数据已更新，请刷新后重试')
+  }
+  if(type==='人员设置'){
+    const staff=s.staff.map(x=>({...x}))
+    const name=label_(a.name)
+    check_(!staff.some(x=>x.name===name),'姓名已存在')
+    if(a.id){
+      const x=staff.find(x=>x.id===a.id)
+      check_(x,'人员不存在')
+      x.name=name
+    }else staff.push({id:Utilities.getUuid(),name})
+    data.staff=staff
+    data.person=name
+    p=null
+  }else if(type==='更改密码'){
+    check_(typeof a.next==='string'&&a.next.length>=10&&a.next.length<=128,'新密码需为 10–128 位')
+    PropertiesService.getScriptProperties().setProperty('hash',digest_(a.next))
+    p=null
+  }else if(type==='新增商品'||type==='编辑商品'){
+    if(type==='新增商品') p={id:Utilities.getUuid(),qty:0}
+    check_(p,'找不到商品')
+    delta=number_(a.qty,0)-p.qty
+    p.name=label_(a.name)
+    p.min=number_(a.min,0)
+    data.p={name:p.name,min:p.min}
+    if(a.photo!==undefined){
+      check_(typeof a.photo==='string'&&a.photo.length<44000&&(!a.photo||/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(a.photo)),'照片格式或大小错误')
+      data.p.photo=a.photo
+    }
+  }else{
+    if(['加货','取货','进货'].includes(type)){
+      check_(p,'找不到商品')
+      o={id:Utilities.getUuid(),pid:p.id,kind:type,by:actor.name,date:new Date().toISOString(),qty:number_(a.qty)}
+      delta=type==='取货'?-o.qty:type==='加货'?o.qty:0
+    }else{
+      check_(['修改订单','删除订单','到货'].includes(type),'无效操作')
+      o=s.orders.find(x=>x.id===a.id)
+      check_(o&&a.version===o.version,'订单已变更或关闭，请刷新')
+      p=s.products.find(x=>x.id===o.pid)
+      data.closed=type!=='修改订单'
+      if(type==='到货'){
+        check_(o.kind==='进货','仅进货单可确认到货')
+        delta=o.qty
+      }else{
+        const qty=data.closed?0:number_(a.qty)
+        delta=(qty-o.qty)*(o.kind==='取货'?-1:o.kind==='加货'?1:0)
+        if(!data.closed)o.qty=qty
+      }
+    }
+    if(!data.closed){
+      check_(typeof a.note==='string'&&a.note.length<=200,'备注最多 200 字')
+      o.note=a.note
+    }
+    o.version=s.rev+1
+    data.o=o
+  }
+  if(p){
+    p.qty=number_(p.qty+delta,0)
+    data.p={...data.p,id:p.id,qty:p.qty}
+  }
+  write_(sh,actor.name,type,p,delta,o,data)
+}
+function stock(a) {
+  const lock=LockService.getScriptLock()
+  lock.waitLock(20000)
+  try{
+    const db=PropertiesService.getScriptProperties().getProperty('db')
+    check_(db,'请先运行 setup_')
+    const sh=SpreadsheetApp.openById(db).getSheetByName('流水')
+    const s=read_(sh)
+    if(a) change_(sh,s,a)
+    return {...(a?read_(sh):s),url:ScriptApp.getService().getUrl()}
+  }finally{lock.releaseLock()}
+}

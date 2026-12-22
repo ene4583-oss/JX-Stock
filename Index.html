@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<base target="_top">
+<meta charset="utf-8">
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f5f6fa;color:#19243b;font:15px/1.55 system-ui,sans-serif}
+header{background:#16233b;color:white}
+.wrap{max-width:1180px;margin:auto;padding:22px 4%}
+.row,nav,.step{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.between{justify-content:space-between}
+.logo{font-size:22px;font-weight:800;letter-spacing:-1px}
+.logo b{background:#62e5c0;color:#10273b;padding:4px 8px;border-radius:9px;margin-right:6px}
+button,input,select{font:inherit;border:1px solid #d7deea;border-radius:9px;background:white;color:inherit;padding:9px 13px;max-width:100%;min-height:43px}
+button{cursor:pointer;font-weight:600}
+button:hover{border-color:#008669;color:#00775e}
+button:disabled{opacity:.5;cursor:wait}
+.primary,.primary:hover{background:#007a62;color:white;border-color:#007a62}
+header select{color:#19243b}
+nav{margin:22px 0 -22px;flex-wrap:nowrap;overflow:auto;gap:20px}
+nav button{background:none;border:0;border-radius:0;color:#bbc7db;white-space:nowrap;padding:12px 2px;border-bottom:3px solid transparent}
+nav .active,nav button:hover{color:#75efd0;border-color:#75efd0}
+h1,h2,h3,p{margin:0}
+h1{font-size:26px}
+small,.muted{color:#67748a}
+.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin:20px 0}
+.card,.panel,dialog{border:1px solid #e0e5ef;border-radius:15px;background:white;box-shadow:0 3px 9px #152a4705}
+.card{padding:18px;text-align:left}
+.card strong{display:block;font-size:29px}
+.warn{background:#fff1f1;color:#b62136;border-color:#ffcccf}
+.panel{overflow:hidden;margin-top:16px}
+.item{display:grid;grid-template-columns:minmax(0,2fr) 1fr 1fr 1.5fr;align-items:center;gap:12px;padding:16px 20px;border-bottom:1px solid #edf0f6;overflow-wrap:anywhere}
+.item:last-child{border:none}
+.item.head{background:#edf1f7;color:#58667a;font-size:13px;padding-block:10px}
+.item.low{background:#fff6f6}
+.low strong,.danger{color:#c52238}
+.badge{display:inline-block;border-radius:30px;font-size:13px;font-weight:600;padding:5px 10px;background:#dcf8ec;color:#007259}
+.low .badge{background:#ffe1e4;color:#b62136}
+.pic{width:54px;height:54px;object-fit:cover;border-radius:10px;background:#e6edf6;display:grid;place-items:center;font-size:22px;flex-shrink:0}
+.product{display:flex;gap:12px;align-items:center;overflow-wrap:anywhere}
+.actions{display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap}
+.actions button{padding:7px 11px}
+.empty{padding:44px 16px;text-align:center;color:#62718a}
+dialog{width:min(440px,94vw);color:inherit;padding:22px}
+dialog::backdrop{background:#10223e88}
+label{display:block;margin:14px 0;font-weight:600}
+label input,label select{display:block;width:100%;margin-top:5px;font-weight:400}
+.step{flex-wrap:nowrap;margin-top:5px}
+.step input{margin:0;text-align:center;font-size:20px;appearance:textfield}
+.step button{font-size:22px;width:62px}
+input[type=checkbox]{width:20px;min-height:20px;accent-color:#007a62}
+#error{margin:10px 0}
+#message{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:#15233b;color:white;border-radius:12px;padding:12px 18px;z-index:4}
+#message:empty,#labels{display:none}
+@media(max-width:740px){
+.item{grid-template-columns:1fr auto;padding:14px;gap:10px}
+.item.head{display:none}
+.cards{gap:6px}.card{padding:10px;font-size:13px}
+.actions{grid-column:1/-1}
+.pic{width:44px;height:44px}
+header .row{gap:6px}header select{max-width:135px}
+nav{gap:16px}.logo{font-size:19px}
+}
+@media print{
+body{background:white}
+body>*:not(#labels){display:none!important}
+#labels{display:grid;grid-template-columns:repeat(3,1fr)}
+figure{margin:0;text-align:center;break-inside:avoid;border:1px dashed #aaa;padding:4mm;overflow-wrap:anywhere}
+figure svg{display:block;width:44mm;max-width:100%;margin:auto;height:auto}
+}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+<div class="row between"><span class="logo"><b>JX</b> Stock</span><div>操作人 <select id="actor" aria-label="操作人"></select></div></div>
+<nav id="nav"></nav></div></header>
+<main class="wrap"><div id="content">正在读取库存…</div></main>
+<dialog id="modal"><form id="form">
+<div class="row between"><h2 id="title"></h2><button type="button" onclick="modal.close()" aria-label="关闭">×</button></div>
+<div id="fields"></div><p class="danger" id="error" role="alert"></p>
+<button class="primary" style="width:100%" id="save">确认保存</button>
+</form></dialog>
+<div id="message" role="status"></div><div id="labels"></div>
+<?!= HtmlService.createHtmlOutputFromFile('QR').getContent() ?>
+<script>
+const $=id=>document.getElementById(id)
+const modal=$('modal'), actor=$('actor'), target='<?= target ?>'
+const esc=x=>String(x??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';')
+const tabs=['库存总览','订单记录','编辑商品','打印 QR','设置']
+let s,tab=0,query='',lowOnly=false,filter='',chosen=new Set(),action,timer,busy=false
+const product=id=>s.products.find(p=>p.id===id)
+const low=p=>p.qty<=p.min
+const btn=(label,code,cls='')=>`<button type="button" class="${cls}" onclick="${code}">${label}</button>`
+const item=p=>`<div class="product">${p.photo?`<img class="pic" src="${esc(p.photo)}" alt="">`:'<span class="pic">◇</span>'}<div><b>${esc(p.name)}</b><br><small>${p.id.slice(0,8).toUpperCase()}</small></div></div>`
+function toast(msg){clearTimeout(timer);$('message').textContent=msg;timer=setTimeout(()=>$('message').textContent='',4000)}
+function rpc(a){return new Promise((ok,fail)=>google.script.run.withSuccessHandler(ok).withFailureHandler(fail).stock(a))}
+function update(data){
+  const selected=actor.value
+  s=data
+  actor.innerHTML='<option value="">选择姓名</option>'+people()
+  actor.value=s.staff.some(x=>x.id===selected)?selected:''
+  draw()
+}
+function people(){return s.staff.map(x=>`<option value="${x.id}">${esc(x.name)}</option>`).join('')}
+async function refresh(first=false){
+  if(busy)return
+  busy=true
+  try{
+    update(await rpc(null))
+    busy=false
+    if(first&&target){
+      if(product(target))edit('取货',target)
+      else toast('二维码对应的商品不存在')
+    }
+  }catch(e){
+    if(!s)$('content').innerHTML=btn('重试','refresh(true)')
+    toast(e.message)
+  }finally{busy=false}
+}
+function go(i){tab=i;query='';lowOnly=false;filter='';draw()}
+function draw(){
+  $('nav').innerHTML=tabs.map((t,i)=>btn(t,'go('+i+')',tab===i?'active':'')).join('')
+  const n=s.products.filter(low).length
+  const pending=s.orders.filter(o=>o.kind==='进货').length
+  let html=`<div class="row between"><h1>${tabs[tab]}</h1><div class="row">${btn('刷新','refresh()')}`
+  if(tab<=1)html+=btn('＋ 记录订单',"edit('记录订单')",'primary')
+  if(tab===2||(!tab&&!s.products.length))html+=btn('新增商品',"edit('新增商品')",'primary')
+  if(tab===3)html+=btn('打印选中项','printQR()','primary')
+  html+='</div></div>'
+  if(!tab)html+=`<div class="cards">
+  <button class="card" onclick="go(0)">商品种类<strong>${s.products.length}</strong></button>
+  <button class="card ${n?'warn':''}" onclick="lowOnly=!lowOnly;draw()">${lowOnly?'显示全部':'库存不足'}<strong>${n}</strong></button>
+  <button class="card" onclick="go(1);filter='进货';draw()">待到货<strong>${pending}</strong></button></div>`
+  if(tab===4){
+    html+='<div class="panel" style="padding:20px"><div class="row between"><h3>操作人员</h3>'+btn('添加人员',"edit('人员设置')")+'</div>'
+    for(const x of s.staff)html+=`<div class="row between" style="margin:14px 0">${esc(x.name)}${btn('改名',`edit('人员设置','${x.id}')`)}</div>`
+    html+='</div><br>'+btn('更改管理员密码',"edit('更改密码')")
+  }else{
+    html+='<br><div class="row"><input type="search" placeholder="搜索商品名称或编号" value="'+esc(query)+'" oninput="query=this.value;list()">'
+    if(tab===1)html+='<select onchange="filter=this.value;list()">'+['','进货','加货','取货'].map(k=>`<option value="${k}" ${k===filter?'selected':''}>${k==='进货'?'待到货':k||'全部订单'}</option>`).join('')+'</select>'
+    if(tab===3)html+=btn('全选当前列表','visible().forEach(p=>chosen.add(p.id));list()')+btn('清空','chosen.clear();list()')+'<span id="count"></span>'
+    html+='</div><div class="panel" id="list"></div>'
+  }
+  $('content').innerHTML=html
+  if(tab!==4)list()
+}
+function matches(p){return (p.name+' '+p.id).toLowerCase().includes(query.trim().toLowerCase())}
+function visible(){return s.products.filter(p=>matches(p)&&(!lowOnly||low(p)))}
+function list(){
+  let rows=''
+  if(tab===1){
+    for(const o of s.orders){
+      const p=product(o.pid)
+      if(!matches(p)||(filter&&o.kind!==filter))continue
+      rows+=`<div class="item">${item(p)}<b>${o.kind==='进货'?'待到货':o.kind} × ${o.qty}</b><div>${esc(o.by)}<br><small>${new Date(o.date).toLocaleString()}<br>${esc(o.note)}</small></div><div class="actions">${['到货','修改订单','删除订单'].filter(k=>k!=='到货'||o.kind==='进货').map(k=>btn(k.replace('订单',''),`edit('${k}','${o.id}')`,k==='到货'?'primary':'')).join('')}</div></div>`
+    }
+  }else{
+    if(tab===3)$('count').textContent='已选 '+chosen.size
+    for(const p of visible()){
+      const click=k=>`edit('${k}','${p.id}')`
+      const actions=tab===3?`<input aria-label="选择商品" type="checkbox" ${chosen.has(p.id)?'checked':''} onchange="chosen[this.checked?'add':'delete']('${p.id}');list()">`+btn('单独打印',`printQR('${p.id}')`):tab===2?btn('编辑商品',click('编辑商品')):btn('加货',click('加货'))+btn('进货',click('进货'))+btn('取货',click('取货'),'primary')
+      rows+=`<div class="item ${low(p)?'low':''}">${item(p)}<div><strong>${p.qty}</strong> <small>最低 ${p.min}</small></div><div><span class="badge">${low(p)?'库存不足':'库存健康'}</span></div><div class="actions">${actions}</div></div>`
+    }
+    if(rows)rows='<div class="item head"><span>商品</span><span>现有库存</span><span>状态</span><span style="text-align:right">操作</span></div>'+rows
+  }
+  $('list').innerHTML=rows||'<div class="empty">暂无符合条件的记录</div>'
+}
+function step(q,min){
+  return `<label>数量<div class="step">${btn('−','adjust(-1)')}<input name="qty" id="qty" type="number" inputmode="numeric" min="${min}" max="999999999" value="${q}" required>${btn('+','adjust(1)')}</div></label>`
+}
+function adjust(d){const q=$('qty');q.value=Math.max(+q.min,Math.min(+q.max,(+q.value||0)+d))}
+function edit(type,id=''){
+  if(busy)return toast('请稍候')
+  const p=product(id),o=s.orders.find(x=>x.id===id)
+  action={type,id,pid:p?.id||'',version:o?.version||0,rev:s.rev}
+  $('title').textContent=type
+  $('error').textContent=''
+  let h='<label>操作人员<select name="actor" required><option value="">选择姓名</option>'+people()+'</select></label>'
+  if(type==='记录订单'){
+    if(!s.products.length)return toast('请先新增商品')
+    h+='<label>商品<select name="pid">'+s.products.map(x=>`<option value="${x.id}">${esc(x.name)} · ${x.id.slice(0,8)}</option>`).join('')+'</select></label><label>操作<select name="type"><option>取货</option><option>加货</option><option value="进货">进货（待到货）</option></select></label>'
+  }
+  if(p||o)h+=item(p||product(o.pid))
+  if(o)h+='<p>'+o.kind+' × '+o.qty+' · '+esc(o.note)+'</p>'
+  if(type==='人员设置'||type.endsWith('商品')){
+    const name=p?.name||s.staff.find(x=>x.id===id)?.name
+    h+='<label>名称<input name="name" required maxlength="40" value="'+esc(name)+'"></label>'
+    if(type!=='人员设置')h+=step(p?.qty??0,0)+`<label>最低数量<input name="min" type="number" min="0" value="${p?.min??0}" required></label><label>商品照片<input type="file" accept="image/*" id="photo"></label>`+(p?.photo?btn('移除照片',"action.photo='';$('photo').value='';this.textContent='保存后移除'"):'')
+  }else if(type==='到货')h+='<p>确认后增加库存，订单仅保留在 Google 表格。</p>'
+  else if(type==='删除订单')h+='<p class="danger">确认删除并撤销本单的库存变动？</p>'
+  else if(type==='更改密码')h+='<label>新密码<input name="next" type="password" minlength="10" maxlength="128" required autocomplete="new-password"></label>'
+  else h+=(p?'<p>现有库存 '+p.qty+'</p>':'')+(type==='进货'?'<p>确认到货后才会增加库存。</p>':'')+step(o?.qty??1,1)+'<label>备注 / 单号<input name="note" maxlength="200" value="'+esc(o?.note)+'"></label>'
+  if(['人员设置','更改密码','新增商品','编辑商品','删除订单','修改订单'].includes(type))h+='<label>当前管理员密码<input name="password" type="password" required autocomplete="off"></label>'
+  $('fields').innerHTML=h
+  $('form').elements.actor.value=actor.value
+  modal.showModal()
+}
+async function photo(file){
+  const img=await createImageBitmap(file)
+  const c=document.createElement('canvas')
+  for(const size of [320,220,150]){
+    const scale=Math.min(1,size/Math.max(img.width,img.height))
+    c.width=Math.max(1,img.width*scale);c.height=Math.max(1,img.height*scale)
+    c.getContext('2d').drawImage(img,0,0,c.width,c.height)
+    const data=c.toDataURL('image/jpeg',.76)
+    if(data.length<44000)return data
+  }
+  throw Error('请换一张较小的照片')
+}
+$('form').onsubmit=async e=>{
+  e.preventDefault()
+  if(busy)return
+  busy=true
+  $('save').disabled=true
+  $('error').textContent='正在保存…'
+  try{
+    const a={...action,...Object.fromEntries(new FormData(e.target))}
+    for(const k of ['qty','min'])if(k in a)a[k]=Number(a[k])
+    const file=$('photo')?.files[0]
+    if(file)a.photo=await photo(file)
+    const result=await rpc(a)
+    actor.value=a.actor
+    update(result)
+    modal.close()
+    toast(a.type+'成功')
+  }catch(err){$('error').textContent=err.message}
+  finally{busy=false;$('save').disabled=false}
+}
+modal.onclose=()=>$('fields').replaceChildren()
+function printQR(id){
+  const products=s.products.filter(p=>id?p.id===id:chosen.has(p.id))
+  if(!products.length)return toast('请选择商品')
+  if(!s.url||!s.url.endsWith('/exec'))return toast('请从正式部署的网址打印')
+  $('labels').innerHTML=products.map(p=>{
+    const qr=qrcode(0,'M')
+    qr.addData(s.url+'?p='+p.id);qr.make()
+    return '<figure>'+qr.createSvgTag({cellSize:4,margin:16,scalable:true})+'<b>'+esc(p.name)+'</b><br>'+p.id.slice(0,8)+'</figure>'
+  }).join('')
+  window.print()
+}
+refresh(true)
+</script>
+</body></html>
