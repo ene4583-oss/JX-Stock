@@ -189,7 +189,7 @@ function edit(type,id=''){
     if(type!=='人员设置')h+=step(p?.qty??0,0)+`<label>最低数量<input name="min" type="number" min="0" value="${p?.min??0}" required></label><label>商品照片<input type="file" accept="image/*" id="photo"></label>`+(p?.photo?btn('移除照片',"action.photo='';$('photo').value='';this.textContent='保存后移除'"):'')
   }else if(type==='到货')h+='<p>确认后增加库存，订单仅保留在 Google 表格。</p>'
   else if(type==='删除订单')h+='<p class="danger">确认删除并撤销本单的库存变动？</p>'
-  else if(type==='更改密码')h+='<label>新密码<input name="next" type="password" minlength="10" maxlength="128" required autocomplete="new-password"></label>'
+  else if(type==='更改密码')h+='<label>新密码<input name="next" type="password" required autocomplete="new-password"></label>'
   else h+=(p?'<p>现有库存 '+p.qty+'</p>':'')+(type==='进货'?'<p>确认到货后才会增加库存。</p>':'')+step(o?.qty??1,1)+'<label>备注 / 单号<input name="note" maxlength="200" value="'+esc(o?.note)+'"></label>'
   if(['人员设置','更改密码','新增商品','编辑商品','删除订单','修改订单'].includes(type))h+='<label>当前管理员密码<input name="password" type="password" required autocomplete="off"></label>'
   $('fields').innerHTML=h

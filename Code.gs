@@ -16,11 +16,11 @@ function initializeStock() {
   const name = ui.prompt('首位管理员姓名', ui.ButtonSet.OK_CANCEL)
   if (name.getSelectedButton() !== ui.Button.OK) return
   const person = name.getResponseText().trim()
-  const password = ui.prompt('设置管理员密码（10–128 位，输入时可见）', ui.ButtonSet.OK_CANCEL)
+  const password = ui.prompt('设置管理员密码（不能为空，输入时可见）', ui.ButtonSet.OK_CANCEL)
   if (password.getSelectedButton() !== ui.Button.OK) return
   const pw = password.getResponseText()
-  if (!person || person.length > 40 || pw.trim().length < 10 || pw.length > 128) {
-    ui.alert('姓名需为 1–40 字，密码需为 10–128 位。请重新初始化。')
+  if (!person || person.length > 40 || !pw.trim()) {
+    ui.alert('姓名需为 1–40 字，密码不能为空。请重新初始化。')
     return
   }
   const lock = LockService.getScriptLock()
@@ -116,7 +116,7 @@ function change_(sh,s,a) {
     data.person=name
     p=null
   }else if(type==='更改密码'){
-    check_(typeof a.next==='string'&&a.next.length>=10&&a.next.length<=128,'新密码需为 10–128 位')
+    check_(typeof a.next==='string'&&a.next.trim(),'新密码不能为空')
     PropertiesService.getScriptProperties().setProperty('hash',digest_(a.next))
     p=null
   }else if(type==='新增商品'||type==='编辑商品'){
