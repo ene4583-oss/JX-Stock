@@ -17,6 +17,7 @@ function onOpen() {
     .addItem('重置管理员密码', 'resetAdminPassword_')
     .addItem('修复空流水表', 'repairEmptyLedger_')
     .addItem('分离记录并同步价钱表','splitSheets_')
+    .addItem('同步库存和操作记录','syncReports_')
     .addToUi()
 }
 
@@ -270,6 +271,7 @@ function change_(sh,s,a) {
     const map=new Map(data.words)
     PropertiesService.getScriptProperties().setProperty('loginWords',JSON.stringify(keys.filter(k=>map.has(k)).map(k=>[k,map.get(k)])))
   }
+  return data.p
 }
 function employeeDigest_(id,password){
   const key=PropertiesService.getScriptProperties().getProperty('key')
@@ -321,7 +323,7 @@ function logout(token){
 function stock(a,knownRev,token){
   // Polling never queues behind writes. Writes still serialize the full
   // authorization, stock validation and append sequence.
-  const lock=a?writeLock_('重置密码'):null
+  const lock=a?writeLock_('库存或设置写入'):null
   try{
     const props=PropertiesService.getScriptProperties()
     const session=typeof token==='string' && JSON.parse(CacheService.getScriptCache().get('session:'+token)||'null')
@@ -336,13 +338,23 @@ function stock(a,knownRev,token){
     const admin=me===s.staff[0] && session.key==='hash'
     if(a){
       check_(admin || ['加货','取货','进货'].includes(a.type),'仅管理员可操作')
-      change_(sh,s,{...a,actor:me.id})
-      if(['新增商品','编辑商品','恢复商品','删除商品'].includes(a.type)){
+      const changed=change_(sh,s,{...a,actor:me.id})
+      if(changed){
         try{
           const prices=linkedSheet_(sh,'pricesId')
-          if(prices){priceTable_(prices,s.products);SpreadsheetApp.flush()}
+          if(prices)updatePriceStock_(prices,s.products,changed,a.type)
+          const report=linkedSheet_(sh,'operationsId')
+          if(report){
+            const row=sh.getLastRow()
+            const record=sh.getRange(row,1,1,11).getValues()[0]
+            const photo=s.products.find(p=>p.id===changed.id)?.photo
+            writeReport_(report,row,[reportRow_(record,photo)])
+            if(photo)putPhoto_(report,row,photo)
+          }
+          SpreadsheetApp.flush()
         }catch(err){
-          s.warning='商品已保存，价钱表同步失败，请从表格菜单重新同步'
+          console.warn('报表同步失败',String(err))
+          s.warning='操作已保存，请勿重复提交。请在表格菜单同步库存和操作记录'
         }
       }
     }
@@ -386,7 +398,7 @@ function resetAdminPassword_() {
   const second = ui.prompt('再次输入新密码（输入时可见）', ui.ButtonSet.OK_CANCEL)
   if (second.getSelectedButton() !== ui.Button.OK) return
   if (pw !== second.getResponseText()) return ui.alert('两次密码不一致，未作修改。')
-  const lock=writeLock_('修复空表')
+  const lock=writeLock_('重置密码')
   try {
     const hash = digest_(pw)
     write_(sh,owner,'重置管理员密码',null,0,null,{actor:owner})
@@ -419,7 +431,7 @@ function repairEmptyLedger_(){
   const input=ui.prompt('输入管理员登录姓名',ui.ButtonSet.OK_CANCEL)
   if(input.getSelectedButton()!==ui.Button.OK)return
   const name=label_(input.getResponseText())
-  const lock=writeLock_('分表同步')
+  const lock=writeLock_('修复空表')
   try{
     verify()
     if(!sh.getLastRow())sh.appendRow(ledgerHeader_())
@@ -449,15 +461,27 @@ function events_(sh){
 }
 function priceTable_(sheet,products){
   const values=products.filter(p=>!p.archived).map(p=>[
-    "'"+p.name,p.price??'',p.id
+    "'"+p.name,p.price??'',p.id,p.qty
   ])
+  const heading=sheet.getRange(1,4).getValue()
+  if(!heading){
+    check_(sheet.getLastColumn()<4,'价钱表 D 栏已有资料，请先移走')
+    sheet.getRange(1,4).setValue('当前库存')
+  }else check_(heading==='当前库存','价钱表 D 栏已有资料，请先移走')
   const old=sheet.getLastRow()
   if(values.length+1>sheet.getMaxRows())sheet.insertRowsAfter(sheet.getMaxRows(),values.length+1-sheet.getMaxRows())
   if(values.length){
-    sheet.getRange(2,1,values.length,3).setValues(values)
+    sheet.getRange(2,1,values.length,4).setValues(values)
     sheet.getRange(2,2,values.length,1).setNumberFormat('"RM" #,##0.00')
   }
-  if(old>values.length+1)sheet.getRange(values.length+2,1,old-values.length-1,3).clearContent()
+  if(old>values.length+1)sheet.getRange(values.length+2,1,old-values.length-1,4).clearContent()
+  const tableId=PropertiesService.getScriptProperties().getProperty('nativePriceTable')
+  if(tableId && typeof Sheets!=='undefined' && old!==values.length+1){
+    SpreadsheetApp.flush()
+    try{
+      resizePrices_(sheet,tableId,values.length+1)
+    }catch(err){console.warn('请重新同步价钱表范围',String(err))}
+  }
 }
 function splitSheets_(){
   const db=SpreadsheetApp.getActiveSpreadsheet()
@@ -465,11 +489,11 @@ function splitSheets_(){
   const props=PropertiesService.getScriptProperties()
   const owner=db.getOwner()?.getEmail()
   check_(owner && owner===Session.getActiveUser().getEmail() && owner===Session.getEffectiveUser().getEmail() && db.getId()===props.getProperty('db'),'请使用原表格所有者账号')
-  const lock=writeLock_()
+  const lock=writeLock_('分表同步')
   try{
     arrangeSheets_(db,db.getSheetByName('流水'),props)
   }finally{lock.releaseLock()}
-  ui.alert('价钱表已同步，人员和设置记录已分开。请在网站编辑商品价格。')
+  ui.alert('分表完成。请点击「同步库存和操作记录」补齐历史记录。')
 }
 function arrangeSheets_(db,sh,props){
   const state=read_(sh)
@@ -486,7 +510,7 @@ function arrangeSheets_(db,sh,props){
   if(moves.length)check_(sh.getLastColumn()<=14,'流水右侧有额外数据，请先备份并移走额外列')
   if(!prices){
     prices=db.insertSheet('价钱表')
-    prices.appendRow(['商品名称','单价 (RM)','商品 ID'])
+    prices.appendRow(['商品名称','单价 (RM)','商品 ID','当前库存'])
     prices.setFrozenRows(1)
     prices.setColumnWidth(1,240)
     prices.setColumnWidth(2,140)
@@ -516,5 +540,171 @@ function arrangeSheets_(db,sh,props){
   const saved=new Set(events_(settings).map(([raw])=>raw))
   check_(moves.every(x=>saved.has(x.raw)),'发现未同步的旧版流水，已停止清理')
   for(const {row} of moves.reverse())sh.deleteRow(row)
+  if(!props.getProperty('operationsId')&&!db.getSheetByName('操作记录'))operationSheet_(sh)
   SpreadsheetApp.flush()
+}
+
+// The report mirrors ledger row numbers, so interrupted imports can resume.
+function operationSheet_(sh){
+  const existing=linkedSheet_(sh,'operationsId')
+  if(existing)return existing
+  const db=sh.getParent()
+  check_(!db.getSheetByName('操作记录'),'已有同名操作记录，请先将原表改名')
+  const report=db.insertSheet('操作记录')
+  report.appendRow(['时间','操作人','操作','商品名称','照片','本次数量','库存变动','操作后库存','备注','订单 ID','商品 ID'])
+  report.setFrozenRows(1)
+  report.getRange(1,1,1,11).setBackground('#16233b').setFontColor('#ffffff').setFontWeight('bold')
+  ;[165,105,140,210,86,96,96,110,200,280,280].forEach((w,i)=>report.setColumnWidth(i+1,w))
+  PropertiesService.getScriptProperties().setProperty('operationsId',String(report.getSheetId()))
+  return report
+}
+
+function reportRow_(row,photo){
+  const [time,by,type,pid,name,delta,qty,orderId,amount,note,raw]=row
+  const event=JSON.parse(raw||'{}')
+  const kind=event.o?.kind
+  const label=k=>k==='进货'?'订货':k==='加货'?'加货（进货）':k
+  const operation=kind&&['修改订单','删除订单'].includes(type)?type+' · '+label(kind):label(type)
+  const text=value=>value?"'"+value:''
+  return [time,text(by),operation,text(name),photo?'':'无照片',amount===''?Math.abs(delta):amount,
+    delta,qty,text(note),orderId,pid]
+}
+
+function putPhoto_(sheet,row,photo){
+  const bytes=Utilities.base64Decode(photo.split(',')[1])
+  const blob=Utilities.newBlob(bytes,'image/jpeg','product.jpg')
+  const image=sheet.insertImage(blob,5,row,4,4)
+  const width=image.getInherentWidth()||60
+  const height=image.getInherentHeight()||60
+  const scale=Math.min(76/width,56/height)
+  image.setWidth(Math.max(1,Math.round(width*scale)))
+  image.setHeight(Math.max(1,Math.round(height*scale)))
+}
+
+function writeReport_(report,start,rows){
+  const last=start+rows.length-1
+  if(last>report.getMaxRows())report.insertRowsAfter(report.getMaxRows(),last-report.getMaxRows())
+  report.getRange(start,1,rows.length,11).setValues(rows)
+  report.getRange(start,1,rows.length,1).setNumberFormat('yyyy-mm-dd hh:mm:ss')
+  report.setRowHeights(start,rows.length,64)
+  SpreadsheetApp.flush()
+}
+
+// Run from the spreadsheet menu. Only the text snapshot holds the stock lock.
+// Images use the immutable history after releasing that lock.
+function syncReports_(){
+  const db=SpreadsheetApp.getActiveSpreadsheet()
+  const props=PropertiesService.getScriptProperties()
+  const owner=db.getOwner()?.getEmail()
+  check_(owner&&owner===Session.getActiveUser().getEmail()&&owner===Session.getEffectiveUser().getEmail()&&db.getId()===props.getProperty('db'),'请使用原表格所有者账号')
+  const gate=LockService.getDocumentLock()
+  check_(gate&&gate.tryLock(1000),'已有报表同步正在运行')
+  let message
+  try{
+    const lock=writeLock_('同步报表')
+    let report,prices
+    const photos=[]
+    try{
+      const sh=database_()
+      prices=linkedSheet_(sh,'pricesId')
+      check_(prices&&linkedSheet_(sh,'settingsId'),'请先分离记录并同步价钱表')
+      report=operationSheet_(sh)
+      const state=read_(sh)
+      priceTable_(prices,state.products)
+      const count=sh.getLastRow()-1
+      const images=new Map()
+      if(count){
+        const rows=sh.getRange(2,1,count,11).getValues().map((row,i)=>{
+          const p=JSON.parse(row[10]||'{}').p
+          if(p?.photo!==undefined)images.set(p.id,p.photo)
+          const photo=images.get(row[3])
+          if(photo)photos.push({row:i+2,photo})
+          return reportRow_(row,photo)
+        })
+        writeReport_(report,2,rows)
+      }
+      SpreadsheetApp.flush()
+    }finally{lock.releaseLock()}
+    const formatMessage=formatPrices_(prices)
+    const present=new Set(report.getImages().map(img=>img.getAnchorCell().getRow()))
+    const missing=photos.filter(x=>!present.has(x.row))
+    const deadline=Date.now()+150000
+    let done=0
+    for(const {row,photo} of missing){
+      if(Date.now()>deadline)break
+      putPhoto_(report,row,photo)
+      done++
+    }
+    message=done===missing.length?'价钱表库存和操作记录已同步。'+formatMessage:'剩余 '+(missing.length-done)+' 张照片，请再次点击同步库存和操作记录。'
+  }finally{gate.releaseLock()}
+  SpreadsheetApp.getUi().alert(message)
+}
+
+// Normal stock movements only need one cell, even if the price list is sorted.
+function updatePriceStock_(sheet,products,change,type){
+  const count=sheet.getLastRow()-1
+  if(!['新增商品','编辑商品','删除商品','恢复商品'].includes(type) &&
+      count>0 && sheet.getRange(1,4).getValue()==='当前库存'){
+    const index=sheet.getRange(2,3,count,1).getValues().findIndex(([id])=>id===change.id)
+    if(index>=0){
+      sheet.getRange(index+2,4).setValue(change.qty)
+      return
+    }
+  }
+  priceTable_(sheet,products)
+}
+
+function resizePrices_(sheet,tableId,end){
+  const range={sheetId:sheet.getSheetId(),startRowIndex:0,endRowIndex:Math.max(2,end),startColumnIndex:0,endColumnIndex:4}
+  Sheets.Spreadsheets.batchUpdate({requests:[{updateTable:{table:{tableId,range},fields:'range'}}]},sheet.getParent().getId())
+}
+
+function formatPrices_(sheet){
+  const height=sheet.getMaxRows()
+  const header=sheet.getRange(1,1,1,4)
+  header.setBackground('#116451').setFontColor('#ffffff').setFontWeight('bold')
+  sheet.setRowHeight(1,36)
+  sheet.setColumnWidth(4,130)
+  sheet.setFrozenRows(1)
+  const body=sheet.getRange(2,1,height-1,4)
+  const customFormula='=ISEVEN(ROW())'
+  const rules=sheet.getConditionalFormatRules()
+  const striped=rules.some(rule=>rule.getBooleanCondition()?.getCriteriaValues()[0]===customFormula)
+  if(!striped){
+    rules.push(SpreadsheetApp.newConditionalFormatRule().whenFormulaSatisfied(customFormula)
+      .setBackground('#eaf6f1').setRanges([body]).build())
+    sheet.setConditionalFormatRules(rules)
+  }
+  const props=PropertiesService.getScriptProperties()
+  const id=String(sheet.getSheetId())
+  const current=sheet.getFilter()
+  if(typeof Sheets!=='undefined'){
+    try{
+      SpreadsheetApp.flush()
+      const dbId=sheet.getParent().getId()
+      const info=Sheets.Spreadsheets.get(dbId,{fields:'sheets(properties(sheetId),tables(tableId,name,range))'})
+      const tables=info.sheets.find(x=>x.properties.sheetId===sheet.getSheetId())?.tables||[]
+      const existing=tables.find(t=>!t.range.startColumnIndex&&!t.range.startRowIndex&&t.range.endColumnIndex===4)
+      if(existing){
+        props.setProperty('nativePriceTable',existing.tableId)
+        if(existing.range.endRowIndex!==Math.max(2,sheet.getLastRow()))resizePrices_(sheet,existing.tableId,sheet.getLastRow())
+        return '已使用 Google 表格原生 Table。'
+      }
+      if(!tables.length&&(!current||props.getProperty('priceFilter')===id)){
+        if(current)current.remove()
+        SpreadsheetApp.flush()
+        const range={sheetId:sheet.getSheetId(),startRowIndex:0,endRowIndex:Math.max(2,sheet.getLastRow()),startColumnIndex:0,endColumnIndex:4}
+        const result=Sheets.Spreadsheets.batchUpdate({requests:[{addTable:{table:{name:'JX_Prices',range}}}]},dbId)
+        const added=result.replies?.[0]?.addTable?.table
+        if(added)props.setProperty('nativePriceTable',added.tableId)
+        props.deleteProperty('priceFilter')
+        return '已创建 Google 表格原生 Table。'
+      }
+    }catch(err){console.warn('无法自动创建原生表格',String(err))}
+  }
+  if(!sheet.getFilter()){
+    sheet.getRange(1,1,height,4).createFilter()
+    props.setProperty('priceFilter',id)
+  }
+  return '已套用价钱表格式及筛选。'
 }

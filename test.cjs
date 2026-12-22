@@ -202,13 +202,14 @@ const sheets=[]
 function mockSheet(name,table=[]){
   const sheet={
     name,table,getSheetId:()=>sheets.indexOf(sheet),getParent:()=>db,
-    getLastRow:()=>table.length,getLastColumn:()=>14,getMaxRows:()=>1000,
-    setColumnWidth(){},setFrozenRows(){},hideColumns(){},
+    getLastRow:()=>table.length,getLastColumn:()=>Math.max(0,...table.map(r=>r.length)),getMaxRows:()=>1000,
+    setRowHeight(){},getFilter:()=>null,getConditionalFormatRules:()=>[],setConditionalFormatRules(){},setRowHeights(){},setColumnWidth(){},setFrozenRows(){},hideColumns(){},
     appendRow:r=>table.push(r),deleteRow:r=>table.splice(r-1,1),
     getRange(r,c,n=1,m=1){
       return {
+        setBackground(){return this},setFontColor(){return this},setFontWeight(){return this},createFilter(){sheet.filtered=true},
         getValues:()=>table.slice(r-1,r-1+n).map(row=>row.slice(c-1,c-1+m)),
-        getValue:()=>table[r-1][c-1],
+        getValue:()=>table[r-1][c-1],setValue:v=>table[r-1][c-1]=v,
         setValues(values){values.forEach((row,i)=>table[r-1+i]=row)},
         clearContent(){table.splice(r-1,n)},setNumberFormat(){},
         copyTo(dest){dest.setValues(this.getValues())}
@@ -218,7 +219,7 @@ function mockSheet(name,table=[]){
   sheets.push(sheet)
   return sheet
 }
-const db={getSheets:()=>sheets,getSheetByName:name=>sheets.find(x=>x.name===name),insertSheet:mockSheet}
+const db={getOwner:()=>owner,getId:()=>"db",getSheets:()=>sheets,getSheetByName:name=>sheets.find(x=>x.name===name),insertSheet:mockSheet}
 ctx.SpreadsheetApp.openById=()=>db
 ctx.SpreadsheetApp.CopyPasteType={PASTE_VALUES:1}
 const ledger=mockSheet('流水',[ctx.ledgerHeader_(),rows[1],rows.find(r=>r[2]==='人员设置')])
@@ -274,3 +275,62 @@ assert.equal(ledger.table.length,countBefore+1)
 assert.equal(committed.products[0].qty,6)
 assert.deepEqual(committed,ctx.stock(null,null,sam))
 console.log('Read during lock contention and single append passed')
+
+const report=db.getSheetByName('操作记录')
+assert.equal(prices.table[1][3],6)
+assert.equal(report.table.at(-1)[2],'取货')
+assert.equal(report.table.at(-1)[7],6)
+const images=[]
+report.getImages=()=>images
+report.insertImage=(blob,col,row)=>{
+  assert.equal(col,5)
+  const img={blob,getAnchorCell:()=>({getRow:()=>row}),getInherentWidth:()=>120,getInherentHeight:()=>60,
+    setWidth(w){assert.equal(w,76)},setHeight(h){assert.equal(h,38)}}
+  images.push(img)
+  return img
+}
+ctx.Utilities.base64Decode=s=>s
+ctx.Utilities.newBlob=s=>s
+state=ctx.stock(null,null,token)
+adminRun('编辑商品',{pid:tea,name:'Tea',price:'2.50',qty:6,min:1,photo:'data:image/jpeg;base64,YWJj'})
+adminRun('进货',{pid:tea,qty:4})
+assert.equal(report.table.at(-1)[2],'订货')
+assert.equal(report.table.at(-1)[5],4)
+assert.equal(prices.table[1][3],6)
+adminRun('到货',{id:state.orders[0].id,version:state.orders[0].version})
+assert.equal(prices.table[1][3],10)
+assert.equal(report.table.at(-1)[7],10)
+assert.equal(images.length,3)
+ctx.LockService.getDocumentLock=locks.getScriptLock
+ctx.SpreadsheetApp.getActiveSpreadsheet=()=>db
+ctx.SpreadsheetApp.getUi=()=>({alert(){}})
+images.length=0
+prices.table[0].pop()
+prices.table[1].pop()
+report.table.length=1
+ctx.SpreadsheetApp.newConditionalFormatRule=()=>({whenFormulaSatisfied(){return this},setBackground(){return this},setRanges(){return this},build(){return {}}})
+ctx.syncReports_()
+assert(prices.filtered)
+db.getId=()=>'db'
+let request
+ctx.Sheets={Spreadsheets:{get:()=>({sheets:[{properties:{sheetId:prices.getSheetId()}}]}),batchUpdate:r=>request=r}}
+ctx.syncReports_()
+assert.equal(request.requests[0].addTable.table.range.endColumnIndex,4)
+assert.equal(report.table.length,ledger.table.length)
+assert.equal(images.length,3)
+assert.equal(images[0].blob,'YWJj')
+assert.equal(prices.table[0][3],'当前库存')
+assert.equal(prices.table[1][3],10)
+assert.equal(report.table[1][4],'无照片')
+console.log('Operations report, photo backfill and price stock sync passed')
+props.nativePriceTable='price-test'
+adminRun('新增商品',{name:'Coffee',price:'10',qty:20,min:1})
+assert.equal(request.requests[0].updateTable.table.range.endRowIndex,3)
+const coffee=state.products[1].id
+;[prices.table[1],prices.table[2]]=[prices.table[2],prices.table[1]]
+adminRun('取货',{pid:tea,qty:3})
+assert.equal(prices.table[1][3],20)
+assert.equal(prices.table[2][3],7)
+adminRun('删除商品',{pid:coffee})
+assert.equal(request.requests[0].updateTable.table.range.endRowIndex,2)
+console.log('Sorted price list and native table range changes passed')
