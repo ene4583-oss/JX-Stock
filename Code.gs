@@ -28,7 +28,7 @@ function initializeStock() {
   try {
     check_(!props.getProperty('db') && !db.getSheetByName('流水'), '已有配置，请勿重复初始化')
     const sh = db.insertSheet('流水')
-    sh.appendRow(['时间','操作人','动作','商品ID','商品','变动','结存','订单ID','订单数量','备注','数据','最低库存','人员变更','更新照片'])
+    sh.appendRow(['时间','操作人','动作','商品ID','商品','变动','操作后剩余库存','订单ID','订单数量','备注','数据','最低库存','人员变更','更新照片'])
     sh.setFrozenRows(1)
     sh.hideColumns(11)
     props.setProperties({db:db.getId(),key:Utilities.getUuid()+Utilities.getUuid()})
@@ -163,13 +163,14 @@ function change_(sh,s,a) {
   }
   write_(sh,actor.name,type,p,delta,o,data)
 }
-function stock(a) {
+function stock(a, knownRev) {
   const lock=LockService.getScriptLock()
   lock.waitLock(20000)
   try{
     const db=PropertiesService.getScriptProperties().getProperty('db')
     check_(db,'请先在 Google 表格点击 JX Stock → 初始化')
     const sh=SpreadsheetApp.openById(db).getSheetByName('流水')
+    if (!a && knownRev === sh.getLastRow()) return null
     const s=read_(sh)
     if(a) change_(sh,s,a)
     return {...(a?read_(sh):s),url:ScriptApp.getService().getUrl()}

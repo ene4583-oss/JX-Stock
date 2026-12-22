@@ -75,7 +75,10 @@ figure svg{display:block;width:44mm;max-width:100%;margin:auto;height:auto}
 <header><div class="wrap">
 <div class="row between"><span class="logo"><b>JX</b> Stock</span><div>操作人 <select id="actor" aria-label="操作人"></select></div></div>
 <nav id="nav"></nav></div></header>
-<main class="wrap"><div id="content">正在读取库存…</div></main>
+<main class="wrap">
+<div class="row between" style="margin-bottom:14px">
+<label class="row" style="margin:0"><input style="width:18px;margin:0" id="auto" type="checkbox" checked onchange="if(this.checked)poll()">自动刷新 · 30 秒</label>
+<small id="sync"></small></div><div id="content">正在读取库存…</div></main>
 <dialog id="modal"><form id="form">
 <div class="row between"><h2 id="title"></h2><button type="button" onclick="modal.close()" aria-label="关闭">×</button></div>
 <div id="fields"></div><p class="danger" id="error" role="alert"></p>
@@ -94,8 +97,34 @@ const low=p=>p.qty<=p.min
 const btn=(label,code,cls='')=>`<button type="button" class="${cls}" onclick="${code}">${label}</button>`
 const item=p=>`<div class="product">${p.photo?`<img class="pic" src="${esc(p.photo)}" alt="">`:'<span class="pic">◇</span>'}<div><b>${esc(p.name)}</b><br><small>${p.id.slice(0,8).toUpperCase()}</small></div></div>`
 function toast(msg){clearTimeout(timer);$('message').textContent=msg;timer=setTimeout(()=>$('message').textContent='',4000)}
-function rpc(a){return new Promise((ok,fail)=>google.script.run.withSuccessHandler(ok).withFailureHandler(fail).stock(a))}
+function rpc(a,rev=null){return new Promise((ok,fail)=>google.script.run.withSuccessHandler(ok).withFailureHandler(fail).stock(a,rev))}
+function synced(){
+  $('sync').textContent='已同步 '+new Date().toLocaleTimeString('zh-CN',{hour12:false})
+}
+let polling=false
+function canPoll(){
+  return s && $('auto').checked && !document.hidden && !modal.open && !busy
+}
+async function poll(){
+  if(polling || !canPoll())return
+  polling=true
+  const previous=s
+  try{
+    const data=await rpc(null,s.rev)
+    if(!canPoll() || s!==previous)return
+    if(data){
+      const focus=document.activeElement
+      if(focus.matches('input[type=search],select'))return
+      update(data)
+    }else synced()
+  }catch(e){
+    if(s===previous)$('sync').textContent='同步失败，将自动重试'
+  }finally{polling=false}
+}
+setInterval(poll,30000)
+document.addEventListener('visibilitychange',poll)
 function update(data){
+  synced()
   const selected=actor.value
   s=data
   actor.innerHTML='<option value="">选择姓名</option>'+people()
