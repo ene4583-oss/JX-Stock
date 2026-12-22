@@ -132,3 +132,24 @@ assert.equal(state.orders[0].by,'丙')
 ctx.logout(token)
 assert.throws(()=>ctx.stock(null,null,token),/重新登录/)
 console.log('Role, identity and revocation checks passed')
+
+const saved=rows.splice(0)
+for(const n of [0,1]){
+  rows.length=0
+  if(n)rows.push(ctx.ledgerHeader_())
+  assert.throws(()=>ctx.login('甲','test'),/流水表没有记录/)
+  assert.equal(rows.length,n)
+}
+const range=sh.getRange
+sh.getRange=(r,c,...args)=>r===1?{getValue:()=>rows[0][c-1]}:range(r,c,...args)
+ctx.SpreadsheetApp.getUi=()=>({
+  ButtonSet:{},Button:{YES:1,OK:2},alert:()=>1,
+  prompt:()=>({getSelectedButton:()=>2,getResponseText:()=>'甲'})
+})
+ctx.repairEmptyLedger_()
+assert.equal(rows.length,2)
+assert(ctx.login('甲','new-test-pw'))
+assert.throws(()=>ctx.repairEmptyLedger_(),/已停止修复/)
+rows.splice(0,rows.length,...saved)
+assert.throws(()=>ctx.repairEmptyLedger_(),/已停止修复/)
+console.log('Empty ledger recovery passed')

@@ -1,7 +1,10 @@
+function ledgerHeader_() { return ['时间','操作人','动作','商品ID','商品','变动','操作后剩余库存','订单ID','订单数量','备注','数据','最低库存','人员变更','更新照片'] }
+
 function onOpen() {
   SpreadsheetApp.getUi().createMenu('JX Stock')
     .addItem('初始化', 'initializeStock')
     .addItem('重置管理员密码', 'resetAdminPassword_')
+    .addItem('修复空流水表', 'repairEmptyLedger_')
     .addToUi()
 }
 
@@ -29,7 +32,7 @@ function initializeStock() {
   try {
     check_(!props.getProperty('db') && !db.getSheetByName('流水'), '已有配置，请勿重复初始化')
     const sh = db.insertSheet('流水')
-    sh.appendRow(['时间','操作人','动作','商品ID','商品','变动','操作后剩余库存','订单ID','订单数量','备注','数据','最低库存','人员变更','更新照片'])
+    sh.appendRow(ledgerHeader_())
     sh.setFrozenRows(1)
     sh.hideColumns(11)
     props.setProperties({db:db.getId(),key:Utilities.getUuid()+Utilities.getUuid()})
@@ -70,9 +73,13 @@ function write_(sh,name,type,p,delta,o,data) {
   SpreadsheetApp.flush()
 }
 function read_(sh) {
+  check_(sh,'找不到流水表，请检查表格版本历史')
+  check_(sh.getLastRow()>1,'流水表没有记录。曾有库存请先恢复版本历史；全新空表请用 JX Stock → 修复空流水表。')
   const s={products:[],orders:[],staff:[],rev:sh.getLastRow()}
   for(const [raw] of sh.getRange(2,11,s.rev-1,1).getValues()){
-    const d=JSON.parse(raw)
+    if(!raw) continue
+    let d
+    try { d=JSON.parse(raw) } catch(e) { throw Error('流水表 K 列数据损坏，请检查版本历史') }
     if(d.staff) s.staff=d.staff
     if(d.p){
       let p=s.products.find(x=>x.id===d.p.id)
@@ -84,6 +91,7 @@ function read_(sh) {
       if(!d.closed) s.orders.unshift(d.o)
     }
   }
+  check_(s.staff.length,'缺少管理员记录，请检查流水表 K 列和版本历史')
   return s
 }
 function number_(n,min=1) {
@@ -262,6 +270,7 @@ function resetAdminPassword_() {
     ui.alert('未找到匹配的库存配置，请检查是否打开了原始表格。')
     return
   }
+  if(sh.getLastRow()<2) return ui.alert('流水表为空，请先检查版本历史或修复空流水表。')
   const first = ui.prompt('重置管理员密码', '请私下输入新密码，输入时可见。', ui.ButtonSet.OK_CANCEL)
   if (first.getSelectedButton() !== ui.Button.OK) return
   const pw = first.getResponseText()
@@ -280,4 +289,38 @@ function resetAdminPassword_() {
     lock.releaseLock()
   }
   ui.alert('密码已重置。请刷新库存网站，使用新密码。')
+}
+
+// Only the bound spreadsheet owner may restore a missing initial account.
+function repairEmptyLedger_(){
+  const db=SpreadsheetApp.getActiveSpreadsheet()
+  const ui=SpreadsheetApp.getUi()
+  const props=PropertiesService.getScriptProperties()
+  const sh=db.getSheetByName('流水')
+  function verify(){
+    const owner=db.getOwner()?.getEmail()
+    check_(owner && owner===Session.getActiveUser().getEmail() &&
+      owner===Session.getEffectiveUser().getEmail(),'仅表格所有者可修复')
+    check_(sh && props.getProperty('db')===db.getId(),'请打开已绑定的原始流水表')
+    check_(sh.getLastRow()===0 || (sh.getLastRow()===1 &&
+      sh.getRange(1,1).getValue()==='时间' && sh.getRange(1,11).getValue()==='数据'),
+      '表格已有内容或表头不匹配，已停止修复。请检查版本历史。')
+  }
+  verify()
+  if(ui.alert('仅适用于全新空表','如果曾有商品或订单，请取消并恢复版本历史。确认从零库存开始？',ui.ButtonSet.YES_NO)!==ui.Button.YES)return
+  const input=ui.prompt('输入管理员登录姓名',ui.ButtonSet.OK_CANCEL)
+  if(input.getSelectedButton()!==ui.Button.OK)return
+  const name=label_(input.getResponseText())
+  const lock=LockService.getScriptLock()
+  lock.waitLock(20000)
+  try{
+    verify()
+    if(!sh.getLastRow())sh.appendRow(ledgerHeader_())
+    if(!props.getProperty('key')){
+      props.setProperty('key',Utilities.getUuid()+Utilities.getUuid())
+      props.deleteProperty('hash')
+    }
+    write_(sh,name,'修复空流水表',null,0,null,{staff:[{id:Utilities.getUuid(),name}],actor:db.getOwner().getEmail()})
+  }finally{lock.releaseLock()}
+  ui.alert(props.getProperty('hash')?'已恢复管理员账号，请用原密码登录。':'请点击 JX Stock → 重置管理员密码 后登录。')
 }
