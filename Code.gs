@@ -123,7 +123,7 @@ function change_(sh,s,a) {
   const type=a.type
   const data={actor:actor.id}
   let p=s.products.find(x=>x.id===a.pid),o,delta=0
-  if(['修改订单','删除订单','编辑商品','新增商品','编辑公司资料','编辑界面文字','界面设置','人员设置','删除员工','更改密码'].includes(type)){
+  if(['修改订单','删除订单','编辑商品','新增商品','删除商品','恢复商品','编辑公司资料','编辑界面文字','界面设置','人员设置','删除员工','更改密码'].includes(type)){
     admin_(a.password)
     check_(s.rev===a.rev,'数据已更新，请刷新后重试')
   }
@@ -186,6 +186,12 @@ function change_(sh,s,a) {
     check_(typeof a.next==='string'&&a.next.trim(),'新密码不能为空')
     PropertiesService.getScriptProperties().setProperties({hash:digest_(a.next),'version:hash':Utilities.getUuid()})
     p=null
+  }else if(type==='删除商品'||type==='恢复商品'){
+    check_(p && !!p.archived===(type==='恢复商品'),'商品状态已变化，请刷新')
+    if(type==='删除商品'){
+      check_(!s.orders.some(o=>o.pid===p.id&&o.kind==='进货'),'请先处理该商品的待到货订单')
+    }
+    data.p={archived:type==='删除商品'}
   }else if(type==='新增商品'||type==='编辑商品'){
     if(type==='新增商品') p={id:Utilities.getUuid(),qty:0}
     check_(p,'找不到商品')
@@ -225,6 +231,7 @@ function change_(sh,s,a) {
     data.o=o
   }
   if(p){
+    check_(!p.archived||type==='恢复商品','商品已删除，请先恢复商品')
     p.qty=number_(p.qty+delta,0)
     data.p={...data.p,id:p.id,qty:p.qty}
   }
@@ -293,6 +300,8 @@ function stock(a,knownRev,token){
       change_(sh,s,{...a,actor:me.id})
       s=read_(sh)
     }
+    if(admin)s.archived=s.products.filter(p=>p.archived)
+    s.products=s.products.filter(p=>!p.archived)
     if(!admin){
       s.orders=[]
       s.staff=[]

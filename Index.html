@@ -109,7 +109,7 @@ const groups={
   '登录':['登录库存系统','使用管理员或员工账号','姓名','密码','登录','正在登录…','管理员','员工','退出'],
   '库存':['加货','取货','进货','商品','商品种类','商品库存','库存不足','库存健康','显示全部','现有库存','最低','状态','操作','待到货','笔','订货记录','搜索商品名称或编号','暂无符合条件的记录','自动刷新 · 30 秒','刷新','已同步','同步失败，将自动重试','正在读取库存…'],
   '订单':['记录订单','全部订单','进货（待到货）','操作人','数量','备注 / 单号','确认保存','正在保存…','成功','到货','修改','删除','修改订单','删除订单','确认到货后才会增加库存。','确认后增加库存，订单仅保留在 Google 表格。','确认删除并撤销本单的库存变动？'],
-  '商品与打印':['新增商品','编辑商品','名称','最低数量','商品照片','移除照片','保存后移除','打印选中项','全选当前列表','清空','已选','单独打印','选择商品'],
+  '商品与打印':['删除商品','恢复商品','已删除商品','在用商品','删除后将隐藏商品并停用二维码，保留库存与记录。','恢复后原二维码可继续使用。','请先处理该商品的待到货订单','商品已删除，请先恢复商品','商品状态已变化，请刷新','新增商品','编辑商品','名称','最低数量','商品照片','移除照片','保存后移除','打印选中项','全选当前列表','清空','已选','单独打印','选择商品'],
   '设置':['编辑公司资料','公司名称','上传或更换 Logo','移除 Logo','界面设置','编辑标签页','编辑界面文字','留空使用原文，保存后所有员工可见。','搜索文字','恢复默认','显示','员工账号','添加员工','已启用','待设置密码','改名 / 改密码','人员设置','员工密码','（留空保持原密码）','删除员工','确认删除员工','？账号将停用，保留历史记录。','更改管理员密码','更改密码','新密码','当前管理员密码','输入新名称，使用箭头排序。取消显示只会隐藏导航入口。库存总览和设置始终保留。','关闭','上移','下移'],
   '提示':['姓名需为 1–40 个字符','名称需为 1–40 个字符','仅管理员可操作','无效操作','仅进货单可确认到货','只能管理现有员工','标签名称不能重复或超过 20 字','登录已结束','二维码对应的商品不存在','请稍候','请先新增商品','请换一张较小的照片','密码已修改，请重新登录','请选择商品','请从正式部署的网址打印','姓名或密码错误，未设置密码请联系管理员','登录失败次数过多，请五分钟后再试','请重新登录','数量超出范围或库存不足','备注最多 200 字','找不到商品','订单已变更或关闭，请刷新','管理员密码错误','数据已更新，请刷新后重试','姓名已存在','新密码不能为空','请设置员工密码','照片格式或大小错误','密码错误过多，稍后再试']
 }
@@ -149,7 +149,7 @@ function searchWords(value){
 }
 const tabs=['库存总览','订单记录','编辑商品','打印 QR','设置']
 let s,tab=0,query='',lowOnly=false,filter='',chosen=new Set(),action,timer,busy=false
-const product=id=>s.products.find(p=>p.id===id)
+const product=id=>s.products.find(p=>p.id===id)||s.archived?.find(p=>p.id===id)
 const low=p=>p.qty<=p.min
 const btn=(label,code,cls='')=>`<button type="button" class="${cls}" onclick="${code}">${tx(label)}</button>`
 const item=p=>`<div class="product">${p.photo?`<img class="pic" src="${esc(p.photo)}" alt="">`:'<span class="pic">◇</span>'}<div><b>${esc(p.name)}</b><br><small>${p.id.slice(0,8).toUpperCase()}</small></div></div>`
@@ -225,6 +225,7 @@ function update(data){
   fixedLabels()
   synced()
   s=data
+  for(const id of chosen)if(!s.products.some(p=>p.id===id))chosen.delete(id)
   $('login').hidden=true
   $('app').hidden=false
   actor.innerHTML=esc(s.me.name)+(' · '+tx(s.me.admin?'管理员':'员工')+' ')+btn('退出','signOut()','primary')
@@ -237,7 +238,7 @@ async function refresh(first=false){
     update(await rpc(null))
     busy=false
     if(first&&target){
-      if(product(target))edit('取货',target)
+      if(s.products.some(p=>p.id===target))edit('取货',target)
       else toast('二维码对应的商品不存在')
     }
   }catch(e){
@@ -259,7 +260,7 @@ function purchaseCell(orders){
 }
 function orderRow(o){
   const p=product(o.pid)
-  return `<div class="item">${item(p)}<b>${tx(o.kind==='进货'?'待到货':o.kind)} × ${o.qty}</b><div>${esc(o.by)}<br><small>${new Date(o.date).toLocaleString()}<br>${esc(o.note)}</small></div><div class="actions">${orderActions(o)}</div></div>`
+  return `<div class="item">${item(p)}<b>${tx(o.kind==='进货'?'待到货':o.kind)} × ${o.qty}</b><div>${esc(o.by)}<br><small>${new Date(o.date).toLocaleString()}<br>${esc(o.note)}</small></div><div class="actions">${p.archived?tx("商品已删除，请先恢复商品"):orderActions(o)}</div></div>`
 }
 function defaultTabs(){return tabs.map((name,id)=>({id,name,hidden:false}))}
 function tabEditor(items){
@@ -287,6 +288,7 @@ function draw(){
   let html=`<div class="row between"><h1>${esc(layout.find(x=>x.id===tab).name)}</h1><div class="row">${btn('刷新','refresh()')}`
   if(s.me.admin&&tab<=1)html+=btn('记录订单',"edit('记录订单')",'primary')
   if(s.me.admin&&(tab===2||(!tab&&!s.products.length)))html+=btn('新增商品',"edit('新增商品')",'primary')
+  if(tab===2)html+=btn(filter==='archived'?'在用商品':'已删除商品',"filter=filter?'':'archived';query='';draw()")
   if(tab===3)html+=btn('打印选中项','printQR()','primary')
   html+='</div></div>'
   if(!tab)html+=`<div class="cards">
@@ -310,7 +312,7 @@ function draw(){
   if(tab!==4)list()
 }
 function matches(p){return (p.name+' '+p.id).toLowerCase().includes(query.trim().toLowerCase())}
-function visible(){return s.products.filter(p=>matches(p)&&(!lowOnly||low(p)))}
+function visible(){return (tab===2&&filter==="archived"?s.archived||[]:s.products).filter(p=>matches(p)&&(!lowOnly||low(p)))}
 function list(){
   let rows=''
   if(tab===1){
@@ -331,7 +333,9 @@ function list(){
     }
     for(const p of visible()){
       const click=k=>`edit('${k}','${p.id}')`
-      const actions=tab===3?`<input aria-label="${tx('选择商品')}" type="checkbox" ${chosen.has(p.id)?'checked':''} onchange="chosen[this.checked?'add':'delete']('${p.id}');list()">`+btn('单独打印',`printQR('${p.id}')`):tab===2?btn('编辑商品',click('编辑商品')):btn('加货',click('加货'))+btn('进货',click('进货'))+btn('取货',click('取货'),'primary')
+      const actions=tab===3?`<input aria-label="${tx('选择商品')}" type="checkbox" ${chosen.has(p.id)?'checked':''} onchange="chosen[this.checked?'add':'delete']('${p.id}');list()">`+btn('单独打印',`printQR('${p.id}')`):tab===2?
+        (p.archived?btn('恢复商品',click('恢复商品'),'primary'):btn('编辑商品',click('编辑商品'))+btn('删除商品',click('删除商品'),'danger')):
+        btn('加货',click('加货'))+btn('进货',click('进货'))+btn('取货',click('取货'),'primary')
       rows+=`<div class="item ${showOrders?"withOrders":""} ${low(p)?'low':''}">${item(p)}<div><strong>${p.qty}</strong> <small>${tx('最低')} ${p.min}</small></div><div><span class="badge">${tx(low(p)?'库存不足':'库存健康')}</span></div>${showOrders?purchaseCell(pending.get(p.id)||[]):""}<div class="actions">${actions}</div></div>`
     }
     if(rows)rows='<div class="item head '+(showOrders?'withOrders':'')+'"><span>'+tx('商品')+'</span><span>'+tx('现有库存')+'</span><span>'+tx('状态')+'</span>'+(showOrders?'<span>'+tx('订货记录')+'</span>':'')+'<span style="text-align:right">'+tx('操作')+'</span></div>'+rows
@@ -355,7 +359,9 @@ function edit(type,id=''){
   }
   if(p||o)h+=item(p||product(o.pid))
   if(o)h+='<p>'+tx(o.kind)+' × '+o.qty+' · '+esc(o.note)+'</p>'
-  if(type==='编辑公司资料'){
+  if(type==='删除商品'||type==='恢复商品'){
+    h+='<p>'+tx('现有库存')+' '+p.qty+'</p><p class="danger">'+tx(type==='删除商品'?'删除后将隐藏商品并停用二维码，保留库存与记录。':'恢复后原二维码可继续使用。')+'</p>'
+  }else if(type==='编辑公司资料'){
     h+=`<label>${tx('公司名称')}<input name="name" required maxlength="40" value="${esc(brand.name||tr('JX Stock'))}"></label>
       <label>${tx('上传或更换 Logo')}<input id="logoFile" type="file" accept="image/png,image/jpeg,image/webp" onchange="previewLogo(this)"></label>
       <div class="row"><span id="logoPreview">${logoImage(brand.logo)}</span>${btn('移除 Logo','clearLogo()')}</div>`
@@ -375,7 +381,7 @@ function edit(type,id=''){
   else if(type==='删除订单')h+='<p class="danger">'+tx('确认删除并撤销本单的库存变动？')+'</p>'
   else if(type==='更改密码')h+='<label>'+tx('新密码')+'<input name="next" type="password" required autocomplete="new-password"></label>'
   else h+=(p?'<p>'+tx('现有库存')+' '+p.qty+'</p>':'')+(type==='进货'?'<p>'+tx('确认到货后才会增加库存。')+'</p>':'')+step(o?.qty??1,1)+'<label>'+tx('备注 / 单号')+'<input name="note" maxlength="200" value="'+esc(o?.note)+'"></label>'
-  if(['编辑公司资料','编辑界面文字','界面设置','人员设置','删除员工','更改密码','新增商品','编辑商品','删除订单','修改订单'].includes(type))h+='<label>'+tx('当前管理员密码')+'<input name="password" type="password" required autocomplete="off"></label>'
+  if(['删除商品','恢复商品','编辑公司资料','编辑界面文字','界面设置','人员设置','删除员工','更改密码','新增商品','编辑商品','删除订单','修改订单'].includes(type))h+='<label>'+tx('当前管理员密码')+'<input name="password" type="password" required autocomplete="off"></label>'
   $('fields').innerHTML=h
 
   $('save').disabled=false
