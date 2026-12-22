@@ -17,7 +17,7 @@ const ctx={
   })},
   SpreadsheetApp:{openById:()=>({getSheetByName:()=>sh}),flush(){}},
   ScriptApp:{getService:()=>({getUrl:()=>'https://example.org/exec'})},
-  LockService:{getScriptLock:()=>({tryLock(){return true},releaseLock(){}})}
+  LockService:{getUserLock:()=>({tryLock:()=>true,releaseLock(){}}),getScriptLock:()=>({tryLock(){return true},releaseLock(){}})}
 }
 vm.runInNewContext(fs.readFileSync('Code.gs','utf8'),ctx)
 ctx.write_(sh,'甲','初始化',null,0,null,{staff:[{id:'a',name:'甲'}]})
@@ -254,7 +254,12 @@ console.log('Sheet separation, employee login and pricing passed')
 // Simulate contention without sleeping or touching a real spreadsheet.
 const locks=ctx.LockService
 let attempts=0
-ctx.LockService={getScriptLock:()=>({tryLock(){attempts++;return false}})}
+ctx.LockService={...locks,getScriptLock:()=>({tryLock(){attempts++;return false}})}
+const simultaneousLogin=ctx.login('Sam','test-password')
+assert.equal(ctx.stock(null,null,simultaneousLogin).me.name,'Sam')
+assert.throws(()=>ctx.login('Sam','wrong'),/姓名或密码错误/)
+assert.equal(ctx.stock(null,null,ctx.login('甲','new-test-pw')).me.admin,true)
+assert.equal(attempts,0)
 const snapshot=ctx.stock(null,null,sam)
 assert.equal(ctx.stock(null,snapshot.rev,sam),null)
 assert.equal(attempts,0)

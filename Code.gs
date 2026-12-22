@@ -1,7 +1,12 @@
-function writeLock_(){
+function writeLock_(operation){
   const lock=LockService.getScriptLock()
   check_(lock.tryLock(30000),'系统正在处理其他操作，本次请求未执行。请稍后刷新再试。')
-  return lock
+  const start=Date.now()
+  console.info('库存写入锁已获取',operation)
+  return {releaseLock(){
+    lock.releaseLock()
+    console.info('库存写入锁已释放',operation,Date.now()-start)
+  }}
 }
 
 function ledgerHeader_() { return ['时间','操作人','动作','商品ID','商品','变动','操作后剩余库存','订单ID','订单数量','备注','数据','最低库存','人员变更','更新照片'] }
@@ -34,7 +39,7 @@ function initializeStock() {
     ui.alert('姓名需为 1–40 字，密码不能为空。请重新初始化。')
     return
   }
-  const lock=writeLock_()
+  const lock=writeLock_('初始化')
   try {
     check_(!props.getProperty('db') && !db.getSheetByName('流水'), '已有配置，请勿重复初始化')
     const sh = db.insertSheet('流水')
@@ -276,30 +281,39 @@ function database_(){
   return SpreadsheetApp.openById(db).getSheetByName('流水')
 }
 function login(name,password){
-  const lock=writeLock_()
+  // Read the staff list before taking any lock. Never wait for a stock writer.
+  const account=label_(name)
+  const ledger=database_()
+  const s=read_(linkedSheet_(ledger,'settingsId')||ledger,true)
+  const user=s.staff.find(x=>x.name===account)
+  const admin=!!user && user===s.staff[0]
+  const key=admin?'hash':'employee:'+user?.id
+  const props=PropertiesService.getScriptProperties()
+  const cache=CacheService.getScriptCache()
+  const throttle='attempt:'+key
+  // Capture the credential version before checking the password. A concurrent
+  // reset invalidates this version instead of authorizing an old password.
+  const version=props.getProperty('version:'+key)||'legacy'
+  const hash=props.getProperty(key)
+  const valid=user && hash && typeof password==='string' && password.trim() &&
+    (admin?digest_(password):employeeDigest_(user.id,password))===hash
+  // Only serialize the short attempt-counter update. No sheet I/O here.
+  const counter=LockService.getUserLock()
+  check_(counter.tryLock(3000),'登录请求繁忙，请稍后重试')
   try{
-    const props=PropertiesService.getScriptProperties()
-    const cache=CacheService.getScriptCache()
-    const ledger=database_()
-    const s=read_(linkedSheet_(ledger,'settingsId')||ledger,true)
-    const user=s.staff.find(x=>x.name===label_(name))
-    const admin=user===s.staff[0] && !!user
-    const key=admin?'hash':'employee:'+user?.id
-    const throttle='attempt:'+key
     const tries=Number(cache.get(throttle))
     check_(tries<5,'登录失败次数过多，请五分钟后再试')
-    const hash=props.getProperty(key)
-    if(!user || !hash || typeof password!=='string' || !password.trim() ||
-       (admin?digest_(password):employeeDigest_(user.id,password))!==hash){
+    if(!valid){
       cache.put(throttle,String(tries+1),300)
       throw Error('姓名或密码错误，未设置密码请联系管理员')
     }
     cache.remove(throttle)
-    const token=Utilities.getUuid()+Utilities.getUuid()
-    const version=props.getProperty('version:'+key)||'legacy'
-    cache.put('session:'+token,JSON.stringify({id:user.id,key,version,expires:Date.now()+21600000}),21600)
-    return token
-  }finally{lock.releaseLock()}
+  }finally{counter.releaseLock()}
+  check_((props.getProperty('version:'+key)||'legacy')===version &&
+    props.getProperty(key)===hash,'账号已更新，请重新登录')
+  const token=Utilities.getUuid()+Utilities.getUuid()
+  cache.put('session:'+token,JSON.stringify({id:user.id,key,version,expires:Date.now()+21600000}),21600)
+  return token
 }
 function logout(token){
   if(typeof token==='string')CacheService.getScriptCache().remove('session:'+token)
@@ -307,7 +321,7 @@ function logout(token){
 function stock(a,knownRev,token){
   // Polling never queues behind writes. Writes still serialize the full
   // authorization, stock validation and append sequence.
-  const lock=a?writeLock_():null
+  const lock=a?writeLock_('重置密码'):null
   try{
     const props=PropertiesService.getScriptProperties()
     const session=typeof token==='string' && JSON.parse(CacheService.getScriptCache().get('session:'+token)||'null')
@@ -372,7 +386,7 @@ function resetAdminPassword_() {
   const second = ui.prompt('再次输入新密码（输入时可见）', ui.ButtonSet.OK_CANCEL)
   if (second.getSelectedButton() !== ui.Button.OK) return
   if (pw !== second.getResponseText()) return ui.alert('两次密码不一致，未作修改。')
-  const lock=writeLock_()
+  const lock=writeLock_('修复空表')
   try {
     const hash = digest_(pw)
     write_(sh,owner,'重置管理员密码',null,0,null,{actor:owner})
@@ -405,7 +419,7 @@ function repairEmptyLedger_(){
   const input=ui.prompt('输入管理员登录姓名',ui.ButtonSet.OK_CANCEL)
   if(input.getSelectedButton()!==ui.Button.OK)return
   const name=label_(input.getResponseText())
-  const lock=writeLock_()
+  const lock=writeLock_('分表同步')
   try{
     verify()
     if(!sh.getLastRow())sh.appendRow(ledgerHeader_())
