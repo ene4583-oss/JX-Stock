@@ -80,6 +80,7 @@ function read_(sh) {
     if(!raw) continue
     let d
     try { d=JSON.parse(raw) } catch(e) { throw Error('流水表 K 列数据损坏，请检查版本历史') }
+    if(d.tabs) s.tabs=d.tabs
     if(d.staff) s.staff=d.staff
     if(d.p){
       let p=s.products.find(x=>x.id===d.p.id)
@@ -108,11 +109,24 @@ function change_(sh,s,a) {
   const type=a.type
   const data={actor:actor.id}
   let p=s.products.find(x=>x.id===a.pid),o,delta=0
-  if(['修改订单','删除订单','编辑商品','新增商品','人员设置','删除员工','更改密码'].includes(type)){
+  if(['修改订单','删除订单','编辑商品','新增商品','界面设置','人员设置','删除员工','更改密码'].includes(type)){
     admin_(a.password)
     check_(s.rev===a.rev,'数据已更新，请刷新后重试')
   }
-  if(type==='人员设置'||type==='删除员工'){
+  if(type==='界面设置'){
+    check_(Array.isArray(a.tabs)&&a.tabs.length===5,'标签数量错误')
+    const used=new Set(), names=new Set()
+    data.tabs=a.tabs.map(({id,name,hidden})=>{
+      check_([0,1,2,3,4].includes(id)&&!used.has(id),'标签编号无效')
+      name=label_(name)
+      check_(name.length<=20&&!names.has(name),'标签名称不能重复或超过 20 字')
+      check_(typeof hidden==='boolean'&&(!hidden||(id!==0&&id!==4)),'库存总览和设置必须保留')
+      used.add(id)
+      names.add(name)
+      return {id,name,hidden}
+    })
+    p=null
+  }else if(type==='人员设置'||type==='删除员工'){
     const staff=s.staff.map(x=>({...x}))
     const props=PropertiesService.getScriptProperties()
     const index=staff.findIndex(x=>x.id===a.id)
@@ -248,6 +262,7 @@ function stock(a,knownRev,token){
     if(!admin){
       s.orders=[]
       s.staff=[]
+      if(s.tabs)s.tabs=s.tabs.filter(x=>x.id===0)
     }else{
       s.staff=s.staff.map((x,i)=>({...x,enabled:i===0||!!props.getProperty('employee:'+x.id)}))
     }

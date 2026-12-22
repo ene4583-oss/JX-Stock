@@ -4,7 +4,7 @@ html=html.replace('<body>', '''<body><script>
 const google={script:{run:{
  withSuccessHandler(fn){this.ok=fn;return this},withFailureHandler(fn){return this},
  login(name){this.ok(name)},logout(){},
- stock(a,rev,t){window.last=a;this.ok({me:{name:t,admin:t==='Alice'},staff:[{id:'a',name:'Alice'},{id:'b',name:'Bob'}],products:[{id:'abc',name:'茶叶',qty:2,min:2}],orders:[],url:'https://example.org/exec'})}
+ stock(a,rev,t){window.last=a;this.ok({me:{name:t,admin:t==='Alice'},staff:[{id:'a',name:'Alice'},{id:'b',name:'Bob'}],products:[{id:'abc',name:'茶叶',qty:2,min:2}],tabs:a?.tabs,orders:t==='Alice'?[{id:'purchase',pid:'abc',date:'2026-01-01',kind:'进货',by:'Bob',qty:12,note:'PO-123'}]:[],url:'https://example.org/exec'})}
 }}}
 window.print=()=>window.printed=true
 </script>''')
@@ -42,7 +42,20 @@ with sync_playwright() as w:
  assert p.locator('#login').is_visible()
  login('Alice')
  p.click('dialog button[aria-label=关闭]')
- p.click('text=设置')
+ assert 'PO-123' in p.inner_text('#purchases')
+ p.click('#purchases .primary')
+ assert '确认后增加库存' in p.inner_text('dialog')
+ p.click('dialog button[aria-label=关闭]')
+ p.click('#nav >> text=设置')
+ p.click('text=编辑标签页')
+ p.fill('[data-tab="0"] input:first-child','Dashboard')
+ p.click('[data-tab="1"] [aria-label=上移]')
+ p.uncheck('[data-tab="1"] input[type=checkbox]')
+ p.fill('dialog [name=password]','test')
+ p.click('#save')
+ p.wait_for_selector('dialog',state='hidden')
+ assert p.evaluate("last.tabs[0].id===1 && last.tabs[0].hidden")
+ assert 'Dashboard' in p.inner_text('#nav') and '订单记录' not in p.inner_text('#nav')
  p.click('text=改名 / 改密码')
  assert p.locator('[name=next]').is_visible()
  p.click('dialog button[aria-label=关闭]')

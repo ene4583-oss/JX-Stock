@@ -192,12 +192,34 @@ async function refresh(first=false){
   }finally{busy=false}
 }
 function go(i){tab=i;query='';lowOnly=false;filter='';draw()}
+function orderRow(o){
+  const p=product(o.pid)
+  return `<div class="item">${item(p)}<b>${o.kind==='进货'?'待到货':o.kind} × ${o.qty}</b><div>${esc(o.by)}<br><small>${new Date(o.date).toLocaleString()}<br>${esc(o.note)}</small></div><div class="actions">${['到货','修改订单','删除订单'].filter(k=>k!=='到货'||o.kind==='进货').map(k=>btn(k.replace('订单',''),`edit('${k}','${o.id}')`,k==='到货'?'primary':'')).join('')}</div></div>`
+}
+function defaultTabs(){return tabs.map((name,id)=>({id,name,hidden:false}))}
+function tabEditor(items){
+  return items.map(({id,name,hidden})=>`<div data-tab="${id}" style="margin:12px 0">
+    <small>${tabs[id]}</small>
+    <div class="row" style="gap:5px">
+      <input style="min-width:80px;flex:1" aria-label="${tabs[id]}名称" required maxlength="20" value="${esc(name)}">
+      <label class="row" style="margin:0;gap:3px;font-size:13px"><input type="checkbox" style="margin:0" ${hidden?'':'checked'} ${id===0||id===4?'disabled':''}>显示</label>
+      <button type="button" aria-label="上移" onclick="moveTab(this,-1)">↑</button>
+      <button type="button" aria-label="下移" onclick="moveTab(this,1)">↓</button>
+    </div></div>`).join('')
+}
+function moveTab(button,direction){
+  const row=button.closest('[data-tab]')
+  if(direction<0)row.previousElementSibling?.before(row)
+  else row.nextElementSibling?.after(row)
+}
 function draw(){
   if(!s.me.admin)tab=0
-  $('nav').innerHTML=tabs.map((t,i)=>!s.me.admin&&i!==0?'':btn(t,'go('+i+')',tab===i?'active':'')).join('')
+  const layout=s.tabs||defaultTabs()
+  $('nav').innerHTML=layout.filter(x=>!x.hidden&&(s.me.admin||x.id===0))
+    .map(x=>btn(esc(x.name),'go('+x.id+')',tab===x.id?'active':'')).join('')
   const n=s.products.filter(low).length
   const pending=s.orders.filter(o=>o.kind==='进货').length
-  let html=`<div class="row between"><h1>${tabs[tab]}</h1><div class="row">${btn('刷新','refresh()')}`
+  let html=`<div class="row between"><h1>${esc(layout.find(x=>x.id===tab).name)}</h1><div class="row">${btn('刷新','refresh()')}`
   if(s.me.admin&&tab<=1)html+=btn('＋ 记录订单',"edit('记录订单')",'primary')
   if(s.me.admin&&(tab===2||(!tab&&!s.products.length)))html+=btn('新增商品',"edit('新增商品')",'primary')
   if(tab===3)html+=btn('打印选中项','printQR()','primary')
@@ -206,7 +228,15 @@ function draw(){
   <button class="card" onclick="go(0)">商品种类<strong>${s.products.length}</strong></button>
   <button class="card ${n?'warn':''}" onclick="lowOnly=!lowOnly;draw()">${lowOnly?'显示全部':'库存不足'}<strong>${n}</strong></button>
   ${s.me.admin?`<button class="card" onclick="go(1);filter='进货';draw()">待到货<strong>${pending}</strong></button>`:`<div class="card">库存健康<strong>${s.products.length-n}</strong></div>`}</div>`
+  if(!tab&&s.me.admin){
+    const orders=s.orders.filter(o=>o.kind==='进货').sort((a,b)=>b.date.localeCompare(a.date))
+    html+=`<section id="purchases"><div class="row between"><h3>订货记录 · 待到货 (${pending})</h3>
+      ${btn('查看全部订货',"go(1);filter='进货';draw()")}</div>
+      <div class="panel" style="max-height:320px;overflow:auto">${orders.map(orderRow).join('')||'<div class="empty">暂无待到货订单</div>'}</div>
+      </section><br><h3>商品库存</h3>`
+  }
   if(tab===4){
+    html+='<div class="panel row between" style="padding:20px"><h3>界面设置</h3>'+btn('编辑标签页',"edit('界面设置')")+'</div>'
     html+='<div class="panel" style="padding:20px"><div class="row between"><h3>员工账号</h3>'+btn('添加员工',"edit('人员设置')")+'</div>'
     for(const x of s.staff.slice(1))html+=`<div class="row between" style="margin:14px 0"><div>${esc(x.name)}<br><small>${x.enabled?'已启用':'待设置密码'}</small></div><div class="actions">${btn('改名 / 改密码',`edit('人员设置','${x.id}')`)}${btn('删除',`edit('删除员工','${x.id}')`,'danger')}</div></div>`
     html+='</div><br>'+btn('更改管理员密码',"edit('更改密码')")
@@ -227,7 +257,7 @@ function list(){
     for(const o of s.orders){
       const p=product(o.pid)
       if(!matches(p)||(filter&&o.kind!==filter))continue
-      rows+=`<div class="item">${item(p)}<b>${o.kind==='进货'?'待到货':o.kind} × ${o.qty}</b><div>${esc(o.by)}<br><small>${new Date(o.date).toLocaleString()}<br>${esc(o.note)}</small></div><div class="actions">${['到货','修改订单','删除订单'].filter(k=>k!=='到货'||o.kind==='进货').map(k=>btn(k.replace('订单',''),`edit('${k}','${o.id}')`,k==='到货'?'primary':'')).join('')}</div></div>`
+      rows+=orderRow(o)
     }
   }else{
     if(tab===3)$('count').textContent='已选 '+chosen.size
@@ -257,7 +287,9 @@ function edit(type,id=''){
   }
   if(p||o)h+=item(p||product(o.pid))
   if(o)h+='<p>'+o.kind+' × '+o.qty+' · '+esc(o.note)+'</p>'
-  if(type==='删除员工'){
+  if(type==='界面设置'){
+    h+='<small>输入新名称，使用箭头排序。取消显示只会隐藏导航入口。库存总览和设置始终保留。</small><div id="layout">'+tabEditor(s.tabs||defaultTabs())+'</div>'+btn('恢复默认',"$('layout').innerHTML=tabEditor(defaultTabs())")
+  }else if(type==='删除员工'){
     h+='<p class="danger">确认删除员工 '+esc(s.staff.find(x=>x.id===id).name)+'？账号将停用，保留历史记录。</p>'
   }else if(type==='人员设置'||type.endsWith('商品')){
     const name=p?.name||s.staff.find(x=>x.id===id)?.name
@@ -270,7 +302,7 @@ function edit(type,id=''){
   else if(type==='删除订单')h+='<p class="danger">确认删除并撤销本单的库存变动？</p>'
   else if(type==='更改密码')h+='<label>新密码<input name="next" type="password" required autocomplete="new-password"></label>'
   else h+=(p?'<p>现有库存 '+p.qty+'</p>':'')+(type==='进货'?'<p>确认到货后才会增加库存。</p>':'')+step(o?.qty??1,1)+'<label>备注 / 单号<input name="note" maxlength="200" value="'+esc(o?.note)+'"></label>'
-  if(['人员设置','删除员工','更改密码','新增商品','编辑商品','删除订单','修改订单'].includes(type))h+='<label>当前管理员密码<input name="password" type="password" required autocomplete="off"></label>'
+  if(['界面设置','人员设置','删除员工','更改密码','新增商品','编辑商品','删除订单','修改订单'].includes(type))h+='<label>当前管理员密码<input name="password" type="password" required autocomplete="off"></label>'
   $('fields').innerHTML=h
 
   modal.showModal()
@@ -295,6 +327,9 @@ $('form').onsubmit=async e=>{
   $('error').textContent='正在保存…'
   try{
     const a={...action,...Object.fromEntries(new FormData(e.target))}
+    if(a.type==='界面设置')a.tabs=Array.from($('layout').children,row=>({
+      id:Number(row.dataset.tab),name:row.querySelector('input').value,hidden:!row.querySelector('[type=checkbox]').checked
+    }))
     for(const k of ['qty','min'])if(k in a)a[k]=Number(a[k])
     const file=$('photo')?.files[0]
     if(file)a.photo=await photo(file)
