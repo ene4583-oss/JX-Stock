@@ -112,7 +112,7 @@ const view=employeeCall(null)
 assert.equal(view.orders.length+view.staff.length,0)
 assert.equal(view.me.admin,false)
 assert(state.orders.length>0)
-for(const type of ['编辑界面文字','界面设置','修改订单','删除订单','到货','人员设置','删除员工','更改密码','编辑商品','新增商品']){
+for(const type of ['编辑公司资料','编辑界面文字','界面设置','修改订单','删除订单','到货','人员设置','删除员工','更改密码','编辑商品','新增商品']){
   assert.throws(()=>employeeCall({type,actor:'a',password:'new-test-pw'}),/仅管理员/)
 }
 employeeCall({type:'取货',actor:'a',pid,qty:1,note:''})
@@ -168,3 +168,16 @@ assert.equal(JSON.stringify(ctx.stock(null,null,token).words),JSON.stringify(wor
 assert.deepEqual(JSON.parse(props.loginWords),[words[1]])
 assert.throws(()=>run('编辑界面文字',{words,password:'bad'}),/密码错误/)
 console.log('Interface wording passed')
+const company=extra=>run('编辑公司资料',{password:'new-test-pw',name:'JX & Co',...extra})
+assert.throws(()=>company({password:'wrong'}),/密码错误/)
+assert.throws(()=>company({logo:'https://invalid.example'}),/照片格式/)
+const logo='data:image/png;base64,iVBORw0KGgo='
+company({logo})
+company({name:'New name'})
+const previousRange=sh.getRange
+sh.getRange=(r,c,...args)=>args.length?previousRange(r,c,...args):{getValue:()=>rows[r-1][c-1]}
+assert.equal(ctx.loginBrand_().logo,logo)
+assert.equal(ctx.loginBrand_().name,'New name')
+company({logo:''})
+assert.equal(ctx.loginBrand_().logo,'')
+console.log('Company settings passed')

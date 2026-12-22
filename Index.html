@@ -11,7 +11,10 @@ header{background:#16233b;color:white}
 .row,nav,.step{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .between{justify-content:space-between}
 .logo{font-size:22px;font-weight:800;letter-spacing:-1px}
-.logo b{background:#62e5c0;color:#10273b;padding:4px 8px;border-radius:9px;margin-right:6px}
+.logo,.brandView{display:flex;align-items:center;gap:10px;max-width:100%;overflow-wrap:anywhere}
+.brandLogo{object-fit:contain;width:60px;height:48px;border-radius:8px;background:white;padding:3px}
+.settingsButtons{margin-left:auto;display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap}
+@media(max-width:480px){.settingsButtons button{font-size:14px;padding-inline:8px}}
 button,input,select{font:inherit;border:1px solid #d7deea;border-radius:9px;background:white;color:inherit;padding:9px 13px;max-width:100%;min-height:43px}
 button{cursor:pointer;font-weight:600}
 button:hover{border-color:#008669;color:#00775e}
@@ -79,7 +82,7 @@ figure svg{display:block;width:44mm;max-width:100%;margin:auto;height:auto}
 </head>
 <body>
 <header><div class="wrap">
-<div class="row between"><span class="logo"><span data-word="JX Stock">JX Stock</span></span><div id="actor"></div></div>
+<div class="row between"><span class="logo" id="company"></span><div id="actor"></div></div>
 <nav id="nav"></nav></div></header>
 <form id="login" class="panel" style="width:min(92%,400px);margin:8vh auto;padding:26px">
 <h1><span data-word="登录库存系统">登录库存系统</span></h1><p class="muted"><span data-word="使用管理员或员工账号">使用管理员或员工账号</span></p>
@@ -103,11 +106,11 @@ const $=id=>document.getElementById(id)
 const modal=$('modal'), actor=$('actor'), target='<?= target ?>'
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';')
 const groups={
-  '登录':['JX Stock','登录库存系统','使用管理员或员工账号','姓名','密码','登录','正在登录…','管理员','员工','退出'],
+  '登录':['登录库存系统','使用管理员或员工账号','姓名','密码','登录','正在登录…','管理员','员工','退出'],
   '库存':['加货','取货','进货','商品','商品种类','商品库存','库存不足','库存健康','显示全部','现有库存','最低','状态','操作','待到货','笔','订货记录','搜索商品名称或编号','暂无符合条件的记录','自动刷新 · 30 秒','刷新','已同步','同步失败，将自动重试','正在读取库存…'],
   '订单':['记录订单','全部订单','进货（待到货）','操作人','数量','备注 / 单号','确认保存','正在保存…','成功','到货','修改','删除','修改订单','删除订单','确认到货后才会增加库存。','确认后增加库存，订单仅保留在 Google 表格。','确认删除并撤销本单的库存变动？'],
   '商品与打印':['新增商品','编辑商品','名称','最低数量','商品照片','移除照片','保存后移除','打印选中项','全选当前列表','清空','已选','单独打印','选择商品'],
-  '设置':['界面设置','编辑标签页','编辑界面文字','留空使用原文，保存后所有员工可见。','搜索文字','恢复默认','显示','员工账号','添加员工','已启用','待设置密码','改名 / 改密码','人员设置','员工密码','（留空保持原密码）','删除员工','确认删除员工','？账号将停用，保留历史记录。','更改管理员密码','更改密码','新密码','当前管理员密码','输入新名称，使用箭头排序。取消显示只会隐藏导航入口。库存总览和设置始终保留。','关闭','上移','下移'],
+  '设置':['编辑公司资料','公司名称','上传或更换 Logo','移除 Logo','界面设置','编辑标签页','编辑界面文字','留空使用原文，保存后所有员工可见。','搜索文字','恢复默认','显示','员工账号','添加员工','已启用','待设置密码','改名 / 改密码','人员设置','员工密码','（留空保持原密码）','删除员工','确认删除员工','？账号将停用，保留历史记录。','更改管理员密码','更改密码','新密码','当前管理员密码','输入新名称，使用箭头排序。取消显示只会隐藏导航入口。库存总览和设置始终保留。','关闭','上移','下移'],
   '提示':['姓名需为 1–40 个字符','名称需为 1–40 个字符','仅管理员可操作','无效操作','仅进货单可确认到货','只能管理现有员工','标签名称不能重复或超过 20 字','登录已结束','二维码对应的商品不存在','请稍候','请先新增商品','请换一张较小的照片','密码已修改，请重新登录','请选择商品','请从正式部署的网址打印','姓名或密码错误，未设置密码请联系管理员','登录失败次数过多，请五分钟后再试','请重新登录','数量超出范围或库存不足','备注最多 200 字','找不到商品','订单已变更或关闭，请刷新','管理员密码错误','数据已更新，请刷新后重试','姓名已存在','新密码不能为空','请设置员工密码','照片格式或大小错误','密码错误过多，稍后再试']
 }
 let words=new Map(JSON.parse(decodeURIComponent('<?= loginWords ?>')))
@@ -117,7 +120,12 @@ function message(text){
   const key=String(text).replace(/^Error: /,'')
   return words.get(key)||text
 }
+let brand=JSON.parse(decodeURIComponent('<?= brand ?>'))
+function logoImage(src){
+  return src?`<img class="brandLogo" alt="" src="${esc(src)}">`:''
+}
 function fixedLabels(){
+  $('company').innerHTML=logoImage(brand.logo)+'<span>'+esc(brand.name||tr('JX Stock'))+'</span>'
   document.querySelectorAll('[data-word]').forEach(el=>el.textContent=tr(el.dataset.word))
   $('modal').querySelector('[aria-label]').setAttribute('aria-label',tr('关闭'))
 }
@@ -212,6 +220,7 @@ async function poll(){
 setInterval(poll,30000)
 document.addEventListener('visibilitychange',poll)
 function update(data){
+  brand=data.brand||{}
   words=new Map(data.words||[])
   fixedLabels()
   synced()
@@ -286,7 +295,8 @@ function draw(){
   ${s.me.admin?`<button class="card" onclick="go(1);filter='进货';draw()">${tx('待到货')}<strong>${pending}</strong></button>`:`<div class="card">${tx('库存健康')}<strong>${s.products.length-n}</strong></div>`}</div>`
   if(!tab&&s.me.admin)html+='<h3>'+tx('商品库存')+'</h3>'
   if(tab===4){
-    html+='<div class="panel row between" style="padding:20px"><h3>'+tx('界面设置')+'</h3>'+btn('编辑界面文字',"edit('编辑界面文字')",'primary')+btn('编辑标签页',"edit('界面设置')")+'</div>'
+    html+='<div class="panel row between" style="padding:20px"><h3>'+tx('界面设置')+'</h3><div class="settingsButtons">'+btn('编辑界面文字',"edit('编辑界面文字')",'primary')+btn('编辑标签页',"edit('界面设置')")+'</div></div>'
+    html+='<div class="panel row between" style="padding:20px"><strong class="brandView">'+$('company').innerHTML+'</strong>'+btn('编辑公司资料',"edit('编辑公司资料')")+'</div>'
     html+='<div class="panel" style="padding:20px"><div class="row between"><h3>'+tx('员工账号')+'</h3>'+btn('添加员工',"edit('人员设置')")+'</div>'
     for(const x of s.staff.slice(1))html+=`<div class="row between" style="margin:14px 0"><div>${esc(x.name)}<br><small>${tx(x.enabled?'已启用':'待设置密码')}</small></div><div class="actions">${btn('改名 / 改密码',`edit('人员设置','${x.id}')`)}${btn('删除',`edit('删除员工','${x.id}')`,'danger')}</div></div>`
     html+='</div><br>'+btn('更改管理员密码',"edit('更改密码')")
@@ -345,7 +355,11 @@ function edit(type,id=''){
   }
   if(p||o)h+=item(p||product(o.pid))
   if(o)h+='<p>'+tx(o.kind)+' × '+o.qty+' · '+esc(o.note)+'</p>'
-  if(type==='编辑界面文字')h+=wordEditor()
+  if(type==='编辑公司资料'){
+    h+=`<label>${tx('公司名称')}<input name="name" required maxlength="40" value="${esc(brand.name||tr('JX Stock'))}"></label>
+      <label>${tx('上传或更换 Logo')}<input id="logoFile" type="file" accept="image/png,image/jpeg,image/webp" onchange="previewLogo(this)"></label>
+      <div class="row"><span id="logoPreview">${logoImage(brand.logo)}</span>${btn('移除 Logo','clearLogo()')}</div>`
+  }else if(type==='编辑界面文字')h+=wordEditor()
   else if(type==='界面设置'){
     h+='<small>'+tx('输入新名称，使用箭头排序。取消显示只会隐藏导航入口。库存总览和设置始终保留。')+'</small><div id="layout">'+tabEditor(s.tabs||defaultTabs())+'</div>'+btn('恢复默认',"$('layout').innerHTML=tabEditor(defaultTabs())")
   }else if(type==='删除员工'){
@@ -361,19 +375,43 @@ function edit(type,id=''){
   else if(type==='删除订单')h+='<p class="danger">'+tx('确认删除并撤销本单的库存变动？')+'</p>'
   else if(type==='更改密码')h+='<label>'+tx('新密码')+'<input name="next" type="password" required autocomplete="new-password"></label>'
   else h+=(p?'<p>'+tx('现有库存')+' '+p.qty+'</p>':'')+(type==='进货'?'<p>'+tx('确认到货后才会增加库存。')+'</p>':'')+step(o?.qty??1,1)+'<label>'+tx('备注 / 单号')+'<input name="note" maxlength="200" value="'+esc(o?.note)+'"></label>'
-  if(['编辑界面文字','界面设置','人员设置','删除员工','更改密码','新增商品','编辑商品','删除订单','修改订单'].includes(type))h+='<label>'+tx('当前管理员密码')+'<input name="password" type="password" required autocomplete="off"></label>'
+  if(['编辑公司资料','编辑界面文字','界面设置','人员设置','删除员工','更改密码','新增商品','编辑商品','删除订单','修改订单'].includes(type))h+='<label>'+tx('当前管理员密码')+'<input name="password" type="password" required autocomplete="off"></label>'
   $('fields').innerHTML=h
 
+  $('save').disabled=false
   modal.showModal()
 }
-async function photo(file){
+function clearLogo(){
+  $('logoFile').value=''
+  action.logo=''
+  $('logoPreview').replaceChildren()
+}
+async function previewLogo(input){
+  const file=input.files[0]
+  if(!file)return
+  const current=action
+  $('save').disabled=true
+  $('error').textContent=''
+  try{
+    const logo=await photo(file,true)
+    if(current!==action||input.files[0]!==file)return
+    action.logo=logo
+    $('logoPreview').innerHTML=logoImage(logo)
+  }catch(err){
+    if(current===action&&input.files[0]===file){
+      input.value=''
+      $('error').textContent=tr('请换一张较小的照片')
+    }
+  }finally{if(current===action&&(!input.files[0]||input.files[0]===file))$('save').disabled=false}
+}
+async function photo(file,logo=false){
   const img=await createImageBitmap(file)
   const c=document.createElement('canvas')
-  for(const size of [320,220,150]){
+  for(const size of (logo?[320,220,150,100,80]:[320,220,150])){
     const scale=Math.min(1,size/Math.max(img.width,img.height))
     c.width=Math.max(1,img.width*scale);c.height=Math.max(1,img.height*scale)
     c.getContext('2d').drawImage(img,0,0,c.width,c.height)
-    const data=c.toDataURL('image/jpeg',.76)
+    const data=c.toDataURL(logo?'image/png':'image/jpeg',.76)
     if(data.length<44000)return data
   }
   throw Error('请换一张较小的照片')

@@ -1,10 +1,10 @@
 from playwright.sync_api import sync_playwright
-html=open('Index.html').read().replace("<?!= HtmlService.createHtmlOutputFromFile('QR').getContent() ?>",open('QR.html').read()).replace('<?= target ?>','abc').replace('<?= loginWords ?>','%5B%5D')
+html=open('Index.html').read().replace('<?= brand ?>','%7B%7D').replace("<?!= HtmlService.createHtmlOutputFromFile('QR').getContent() ?>",open('QR.html').read()).replace('<?= target ?>','abc').replace('<?= loginWords ?>','%5B%5D')
 html=html.replace('<body>', '''<body><script>
 const google={script:{run:{
  withSuccessHandler(fn){this.ok=fn;return this},withFailureHandler(fn){return this},
  login(name){this.ok(name)},logout(){},
- stock(a,rev,t){window.last=a;this.ok({me:{name:t,admin:t==='Alice'},staff:[{id:'a',name:'Alice'},{id:'b',name:'Bob'}],products:[{id:'abc',name:'茶叶',qty:2,min:2}],words:a?.words,tabs:a?.tabs,orders:t==='Alice'?[{id:'purchase',pid:'abc',date:'2026-01-01',kind:'进货',by:'Bob',qty:12,note:'PO-123'},{id:'second',pid:'abc',date:'2026-01-02',kind:'进货',by:'Alice',qty:3,note:'PO-456'}]:[],url:'https://example.org/exec'})}
+ stock(a,rev,t){window.last=a;if(a?.type==='编辑公司资料')window.companyData={name:a.name,logo:a.logo};this.ok({brand:window.companyData,me:{name:t,admin:t==='Alice'},staff:[{id:'a',name:'Alice'},{id:'b',name:'Bob'}],products:[{id:'abc',name:'茶叶',qty:2,min:2}],words:a?.words,tabs:a?.tabs,orders:t==='Alice'?[{id:'purchase',pid:'abc',date:'2026-01-01',kind:'进货',by:'Bob',qty:12,note:'PO-123'},{id:'second',pid:'abc',date:'2026-01-02',kind:'进货',by:'Alice',qty:3,note:'PO-456'}]:[],url:'https://example.org/exec'})}
 }}}
 window.print=()=>window.printed=true
 </script>''')
@@ -50,6 +50,27 @@ with sync_playwright() as w:
  assert '确认后增加库存' in p.inner_text('dialog')
  p.click('dialog button[aria-label=关闭]')
  p.click('#nav >> text=设置')
+ for width in [375,1100]:
+  p.set_viewport_size({'width':width,'height':812})
+  assert p.evaluate('''()=>{const [a,b]=[...document.querySelectorAll('.settingsButtons button')].map(e=>e.getBoundingClientRect());return a.top===b.top && b.left-a.right===8 && Math.abs(b.right-document.querySelector('.settingsButtons').parentElement.getBoundingClientRect().right-(-21))<2}''')
+ p.set_viewport_size({'width':375,'height':812})
+ p.click('text=编辑公司资料')
+ p.fill('dialog [name=name]','JX & Co')
+ import io
+ from PIL import Image
+ buf=io.BytesIO()
+ Image.new('RGBA',(400,240),(0,150,100,180)).save(buf,'PNG')
+ p.set_input_files('#logoFile',{'name':'company.png','mimeType':'image/png','buffer':buf.getvalue()})
+ p.wait_for_selector('#logoPreview img')
+ p.fill('dialog [name=password]','test')
+ p.click('#save')
+ p.wait_for_selector('#company img')
+ assert p.inner_text('#company')=='JX & Co'
+ p.click('text=编辑公司资料')
+ p.click('text=移除 Logo')
+ p.fill('dialog [name=password]','test')
+ p.click('#save')
+ p.wait_for_selector('#company img',state='detached')
  p.click('text=编辑界面文字')
  p.fill('dialog input[type=search]','取货')
  p.fill('[data-key=取货]','Ambil <2>')

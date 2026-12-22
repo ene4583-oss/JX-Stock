@@ -44,11 +44,22 @@ function initializeStock() {
   ui.alert('初始化成功！已创建流水表，可以部署 Web 应用了。')
 }
 
+function loginBrand_(){
+  const row=Number(PropertiesService.getScriptProperties().getProperty('brandRow'))
+  if(!row)return {}
+  const sh=database_()
+  if(!sh||row>sh.getLastRow())return {}
+  const brand=JSON.parse(sh.getRange(row,11).getValue()||'{}').brand
+  return brand?{name:brand.name,logo:brand.logo}:{}
+}
+
 function doGet(e) {
+  const brand=loginBrand_()
   const t = HtmlService.createTemplateFromFile('Index')
+  t.brand=encodeURIComponent(JSON.stringify(brand))
   t.loginWords=encodeURIComponent(PropertiesService.getScriptProperties().getProperty('loginWords')||'[]')
   t.target = String(e.parameter.p || '').replace(/[^a-z0-9-]/gi,'')
-  return t.evaluate().setTitle('JX Stock · 库存管理').addMetaTag('viewport','width=device-width, initial-scale=1')
+  return t.evaluate().setTitle((brand.name||'JX Stock')+' · 库存管理').addMetaTag('viewport','width=device-width, initial-scale=1')
 }
 
 function check_(condition, message) {
@@ -81,6 +92,7 @@ function read_(sh) {
     if(!raw) continue
     let d
     try { d=JSON.parse(raw) } catch(e) { throw Error('流水表 K 列数据损坏，请检查版本历史') }
+    if(d.brand)s.brand=d.brand
     if(d.words)s.words=d.words
     if(d.tabs) s.tabs=d.tabs
     if(d.staff) s.staff=d.staff
@@ -111,11 +123,17 @@ function change_(sh,s,a) {
   const type=a.type
   const data={actor:actor.id}
   let p=s.products.find(x=>x.id===a.pid),o,delta=0
-  if(['修改订单','删除订单','编辑商品','新增商品','编辑界面文字','界面设置','人员设置','删除员工','更改密码'].includes(type)){
+  if(['修改订单','删除订单','编辑商品','新增商品','编辑公司资料','编辑界面文字','界面设置','人员设置','删除员工','更改密码'].includes(type)){
     admin_(a.password)
     check_(s.rev===a.rev,'数据已更新，请刷新后重试')
   }
-  if(type==='编辑界面文字'){
+  if(type==='编辑公司资料'){
+    const logo=a.logo===undefined?(s.brand?.logo||''):a.logo
+    check_(typeof logo==='string' && logo.length<44000 &&
+      (!logo || /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(logo)),'照片格式或大小错误')
+    data.brand={name:label_(a.name),logo}
+    p=null
+  }else if(type==='编辑界面文字'){
     check_(Array.isArray(a.words)&&a.words.length<=180,'文字设置格式错误')
     data.words=a.words.map(pair=>{
       check_(Array.isArray(pair)&&pair.length===2&&pair.every(v=>typeof v==='string'&&v.trim()&&v.length<=150),'每项文字最多 150 字')
@@ -211,6 +229,7 @@ function change_(sh,s,a) {
     data.p={...data.p,id:p.id,qty:p.qty}
   }
   write_(sh,actor.name,type,p,delta,o,data)
+  if(data.brand)PropertiesService.getScriptProperties().setProperty('brandRow',String(sh.getLastRow()))
   if(data.words){
     const keys=['JX Stock','登录库存系统','使用管理员或员工账号','姓名','密码','登录','正在登录…','姓名或密码错误，未设置密码请联系管理员','登录失败次数过多，请五分钟后再试','请重新登录']
     const map=new Map(data.words)
