@@ -17,7 +17,7 @@ const ctx={
   })},
   SpreadsheetApp:{openById:()=>({getSheetByName:()=>sh}),flush(){}},
   ScriptApp:{getService:()=>({getUrl:()=>'https://example.org/exec'})},
-  LockService:{getScriptLock:()=>({waitLock(){},releaseLock(){}})}
+  LockService:{getScriptLock:()=>({tryLock(){return true},releaseLock(){}})}
 }
 vm.runInNewContext(fs.readFileSync('Code.gs','utf8'),ctx)
 ctx.write_(sh,'甲','初始化',null,0,null,{staff:[{id:'a',name:'甲'}]})
@@ -250,3 +250,22 @@ split()
 assert.equal(people.table.length,4)
 assert.equal(prices.table.length,2)
 console.log('Sheet separation, employee login and pricing passed')
+
+// Simulate contention without sleeping or touching a real spreadsheet.
+const locks=ctx.LockService
+let attempts=0
+ctx.LockService={getScriptLock:()=>({tryLock(){attempts++;return false}})}
+const snapshot=ctx.stock(null,null,sam)
+assert.equal(ctx.stock(null,snapshot.rev,sam),null)
+assert.equal(attempts,0)
+const take={type:'取货',pid:tea,qty:1,note:''}
+const countBefore=ledger.table.length
+assert.throws(()=>ctx.stock(take,null,sam),/本次请求未执行/)
+assert.equal(ledger.table.length,countBefore)
+assert.equal(attempts,1)
+ctx.LockService=locks
+const committed=ctx.stock(take,null,sam)
+assert.equal(ledger.table.length,countBefore+1)
+assert.equal(committed.products[0].qty,6)
+assert.deepEqual(committed,ctx.stock(null,null,sam))
+console.log('Read during lock contention and single append passed')

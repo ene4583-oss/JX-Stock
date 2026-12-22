@@ -1,3 +1,9 @@
+function writeLock_(){
+  const lock=LockService.getScriptLock()
+  check_(lock.tryLock(30000),'系统正在处理其他操作，本次请求未执行。请稍后刷新再试。')
+  return lock
+}
+
 function ledgerHeader_() { return ['时间','操作人','动作','商品ID','商品','变动','操作后剩余库存','订单ID','订单数量','备注','数据','最低库存','人员变更','更新照片'] }
 
 function onOpen() {
@@ -28,8 +34,7 @@ function initializeStock() {
     ui.alert('姓名需为 1–40 字，密码不能为空。请重新初始化。')
     return
   }
-  const lock = LockService.getScriptLock()
-  lock.waitLock(20000)
+  const lock=writeLock_()
   try {
     check_(!props.getProperty('db') && !db.getSheetByName('流水'), '已有配置，请勿重复初始化')
     const sh = db.insertSheet('流水')
@@ -88,9 +93,9 @@ function write_(sh,name,type,p,delta,o,data) {
   sh.appendRow([new Date(),safe(name),type,p?.id||'',safe(p?.name),delta,p?.qty??'',o?.id||'',o?.qty??'',safe(o?.note),JSON.stringify(data),p?.min??'',safe(data.person),data.p?.photo===undefined?'':'是'])
   SpreadsheetApp.flush()
 }
-function read_(sh) {
+function read_(sh,staffOnly=false) {
   check_(sh,'找不到流水表，请检查表格版本历史')
-  const settings=linkedSheet_(sh,'settingsId')
+  const settings=staffOnly?null:linkedSheet_(sh,'settingsId')
   const rev=sh.getLastRow()+(settings?settings.getLastRow()-1:0)
   check_(rev>1,'流水表没有记录。曾有库存请先恢复版本历史；全新空表请用 JX Stock → 修复空流水表。')
   const s={products:[],orders:[],staff:[],rev}
@@ -98,22 +103,28 @@ function read_(sh) {
     if(!raw) continue
     let d
     try { d=JSON.parse(raw) } catch(e) { throw Error('流水表 K 列数据损坏，请检查版本历史') }
-    if(d.brand)s.brand=d.brand
-    if(d.words)s.words=d.words
-    if(d.tabs) s.tabs=d.tabs
-    if(d.staff) s.staff=d.staff
-    if(d.p){
-      let p=s.products.find(x=>x.id===d.p.id)
-      if(!p){p={};s.products.push(p)}
-      Object.assign(p,d.p)
-    }
-    if(d.o){
-      s.orders=s.orders.filter(x=>x.id!==d.o.id)
-      if(!d.closed) s.orders.unshift(d.o)
-    }
+    if(staffOnly&&!d.staff)continue
+    applyEvent_(s,d)
+
   }
   check_(s.staff.length,'缺少管理员记录，请检查流水表 K 列和版本历史')
   return s
+}
+// A successful append uses the same state transition as historical replay.
+function applyEvent_(s,d){
+  if(d.brand)s.brand=d.brand
+  if(d.words)s.words=d.words
+  if(d.tabs)s.tabs=d.tabs
+  if(d.staff)s.staff=d.staff
+  if(d.p){
+    let p=s.products.find(x=>x.id===d.p.id)
+    if(!p){p={};s.products.push(p)}
+    Object.assign(p,d.p)
+  }
+  if(d.o){
+    s.orders=s.orders.filter(x=>x.id!==d.o.id)
+    if(!d.closed)s.orders.unshift(d.o)
+  }
 }
 function number_(n,min=1) {
   check_(Number.isSafeInteger(n)&&n>=min&&n<=999999999,'数量超出范围或库存不足')
@@ -246,6 +257,8 @@ function change_(sh,s,a) {
     data.p={...data.p,id:p.id,qty:p.qty}
   }
   write_(sh,actor.name,type,p,delta,o,data)
+  applyEvent_(s,data)
+  s.rev++
   if(data.brand)PropertiesService.getScriptProperties().setProperty('brandRow',String((linkedSheet_(sh,'settingsId')||sh).getLastRow()))
   if(data.words){
     const keys=['JX Stock','登录库存系统','使用管理员或员工账号','姓名','密码','登录','正在登录…','姓名或密码错误，未设置密码请联系管理员','登录失败次数过多，请五分钟后再试','请重新登录']
@@ -263,12 +276,12 @@ function database_(){
   return SpreadsheetApp.openById(db).getSheetByName('流水')
 }
 function login(name,password){
-  const lock=LockService.getScriptLock()
-  lock.waitLock(20000)
+  const lock=writeLock_()
   try{
     const props=PropertiesService.getScriptProperties()
     const cache=CacheService.getScriptCache()
-    const s=read_(database_())
+    const ledger=database_()
+    const s=read_(linkedSheet_(ledger,'settingsId')||ledger,true)
     const user=s.staff.find(x=>x.name===label_(name))
     const admin=user===s.staff[0] && !!user
     const key=admin?'hash':'employee:'+user?.id
@@ -292,31 +305,36 @@ function logout(token){
   if(typeof token==='string')CacheService.getScriptCache().remove('session:'+token)
 }
 function stock(a,knownRev,token){
-  const lock=LockService.getScriptLock()
-  lock.waitLock(20000)
+  // Polling never queues behind writes. Writes still serialize the full
+  // authorization, stock validation and append sequence.
+  const lock=a?writeLock_():null
   try{
     const props=PropertiesService.getScriptProperties()
     const session=typeof token==='string' && JSON.parse(CacheService.getScriptCache().get('session:'+token)||'null')
     check_(session && session.expires>Date.now() && props.getProperty(session.key) &&
       (props.getProperty('version:'+session.key)||'legacy')===session.version,'请重新登录')
     const sh=database_()
-    if(!a && knownRev===revision_(sh))return null
-    let s=read_(sh)
+    if(!a && knownRev!=null && knownRev===revision_(sh))return null
+    const s=read_(sh)
+    check_(a || s.rev===revision_(sh),'数据正在更新，请稍后刷新')
     const me=s.staff.find(x=>x.id===session.id)
     check_(me,'请重新登录')
     const admin=me===s.staff[0] && session.key==='hash'
     if(a){
       check_(admin || ['加货','取货','进货'].includes(a.type),'仅管理员可操作')
       change_(sh,s,{...a,actor:me.id})
-      s=read_(sh)
       if(['新增商品','编辑商品','恢复商品','删除商品'].includes(a.type)){
         try{
           const prices=linkedSheet_(sh,'pricesId')
-          if(prices)priceTable_(prices,s.products)
+          if(prices){priceTable_(prices,s.products);SpreadsheetApp.flush()}
         }catch(err){
           s.warning='商品已保存，价钱表同步失败，请从表格菜单重新同步'
         }
       }
+    }
+    if(!a){
+      check_(CacheService.getScriptCache().get('session:'+token) && props.getProperty(session.key) &&
+        (props.getProperty('version:'+session.key)||'legacy')===session.version,'请重新登录')
     }
     if(admin)s.archived=s.products.filter(p=>p.archived)
     s.products=s.products.filter(p=>!p.archived)
@@ -328,7 +346,7 @@ function stock(a,knownRev,token){
       s.staff=s.staff.map((x,i)=>({...x,enabled:i===0||!!props.getProperty('employee:'+x.id)}))
     }
     return {...s,me:{id:me.id,name:me.name,admin},url:ScriptApp.getService().getUrl()}
-  }finally{lock.releaseLock()}
+  }finally{if(lock)lock.releaseLock()}
 }
 // Private Sheets menu callback, unavailable to google.script.run.
 function resetAdminPassword_() {
@@ -354,8 +372,7 @@ function resetAdminPassword_() {
   const second = ui.prompt('再次输入新密码（输入时可见）', ui.ButtonSet.OK_CANCEL)
   if (second.getSelectedButton() !== ui.Button.OK) return
   if (pw !== second.getResponseText()) return ui.alert('两次密码不一致，未作修改。')
-  const lock = LockService.getScriptLock()
-  lock.waitLock(20000)
+  const lock=writeLock_()
   try {
     const hash = digest_(pw)
     write_(sh,owner,'重置管理员密码',null,0,null,{actor:owner})
@@ -388,8 +405,7 @@ function repairEmptyLedger_(){
   const input=ui.prompt('输入管理员登录姓名',ui.ButtonSet.OK_CANCEL)
   if(input.getSelectedButton()!==ui.Button.OK)return
   const name=label_(input.getResponseText())
-  const lock=LockService.getScriptLock()
-  lock.waitLock(20000)
+  const lock=writeLock_()
   try{
     verify()
     if(!sh.getLastRow())sh.appendRow(ledgerHeader_())
@@ -435,8 +451,7 @@ function splitSheets_(){
   const props=PropertiesService.getScriptProperties()
   const owner=db.getOwner()?.getEmail()
   check_(owner && owner===Session.getActiveUser().getEmail() && owner===Session.getEffectiveUser().getEmail() && db.getId()===props.getProperty('db'),'请使用原表格所有者账号')
-  const lock=LockService.getScriptLock()
-  lock.waitLock(30000)
+  const lock=writeLock_()
   try{
     arrangeSheets_(db,db.getSheetByName('流水'),props)
   }finally{lock.releaseLock()}
