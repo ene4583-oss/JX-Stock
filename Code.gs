@@ -1,3 +1,45 @@
+function onOpen() {
+  SpreadsheetApp.getUi().createMenu('JX Stock')
+    .addItem('初始化', 'initializeStock')
+    .addToUi()
+}
+
+function initializeStock() {
+  const db = SpreadsheetApp.getActiveSpreadsheet()
+  check_(db, '请从 Google 表格的扩展程序打开 Apps Script')
+  const ui = SpreadsheetApp.getUi()
+  const props = PropertiesService.getScriptProperties()
+  if (props.getProperty('db') || db.getSheetByName('流水')) {
+    ui.alert('已配置数据库或已有流水表，未修改任何数据。')
+    return
+  }
+  const name = ui.prompt('首位管理员姓名', ui.ButtonSet.OK_CANCEL)
+  if (name.getSelectedButton() !== ui.Button.OK) return
+  const person = name.getResponseText().trim()
+  const password = ui.prompt('设置管理员密码（10–128 位，输入时可见）', ui.ButtonSet.OK_CANCEL)
+  if (password.getSelectedButton() !== ui.Button.OK) return
+  const pw = password.getResponseText()
+  if (!person || person.length > 40 || pw.trim().length < 10 || pw.length > 128) {
+    ui.alert('姓名需为 1–40 字，密码需为 10–128 位。请重新初始化。')
+    return
+  }
+  const lock = LockService.getScriptLock()
+  lock.waitLock(20000)
+  try {
+    check_(!props.getProperty('db') && !db.getSheetByName('流水'), '已有配置，请勿重复初始化')
+    const sh = db.insertSheet('流水')
+    sh.appendRow(['时间','操作人','动作','商品ID','商品','变动','结存','订单ID','订单数量','备注','数据','最低库存','人员变更','更新照片'])
+    sh.setFrozenRows(1)
+    sh.hideColumns(11)
+    props.setProperties({db:db.getId(),key:Utilities.getUuid()+Utilities.getUuid()})
+    props.setProperty('hash',digest_(pw))
+    write_(sh,person,'初始化',null,0,null,{staff:[{id:Utilities.getUuid(),name:person}]})
+  } finally {
+    lock.releaseLock()
+  }
+  ui.alert('初始化成功！已创建流水表，可以部署 Web 应用了。')
+}
+
 function doGet(e) {
   const t = HtmlService.createTemplateFromFile('Index')
   t.target = String(e.parameter.p || '').replace(/[^a-z0-9-]/gi,'')
@@ -9,22 +51,6 @@ function check_(condition, message) {
 }
 function digest_(pw) {
   return Utilities.base64Encode(Utilities.computeHmacSha256Signature(pw, PropertiesService.getScriptProperties().getProperty('key')))
-}
-function setup_() {
-  const db = SpreadsheetApp.getActiveSpreadsheet()
-  const ui = SpreadsheetApp.getUi()
-  const person = ui.prompt('首位管理员姓名').getResponseText().trim()
-  const pw = ui.prompt('设置管理员密码（至少 10 位，输入时可见）').getResponseText()
-  const props = PropertiesService.getScriptProperties()
-  check_(!props.getProperty('db') && !db.getSheetByName('流水'),'已初始化或流水表已存在')
-  check_(person && person.length<=40 && pw.length>=10 && pw.length<=128,'请检查姓名和密码长度')
-  const sh = db.insertSheet('流水')
-  sh.appendRow(['时间','操作人','动作','商品ID','商品','变动','结存','订单ID','订单数量','备注','数据','最低库存','人员变更','更新照片'])
-  sh.setFrozenRows(1)
-  sh.hideColumns(11)
-  props.setProperties({db:db.getId(),key:Utilities.getUuid()+Utilities.getUuid()})
-  props.setProperty('hash',digest_(pw))
-  write_(sh,person,'初始化',null,0,null,{staff:[{id:Utilities.getUuid(),name:person}]})
 }
 function admin_(pw) {
   const props = PropertiesService.getScriptProperties()
@@ -142,7 +168,7 @@ function stock(a) {
   lock.waitLock(20000)
   try{
     const db=PropertiesService.getScriptProperties().getProperty('db')
-    check_(db,'请先运行 setup_')
+    check_(db,'请先在 Google 表格点击 JX Stock → 初始化')
     const sh=SpreadsheetApp.openById(db).getSheetByName('流水')
     const s=read_(sh)
     if(a) change_(sh,s,a)
