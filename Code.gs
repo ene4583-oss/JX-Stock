@@ -5,6 +5,7 @@ function onOpen() {
     .addItem('初始化', 'initializeStock')
     .addItem('重置管理员密码', 'resetAdminPassword_')
     .addItem('修复空流水表', 'repairEmptyLedger_')
+    .addItem('分离记录并同步价钱表','splitSheets_')
     .addToUi()
 }
 
@@ -38,6 +39,7 @@ function initializeStock() {
     props.setProperties({db:db.getId(),key:Utilities.getUuid()+Utilities.getUuid()})
     props.setProperty('hash',digest_(pw))
     write_(sh,person,'初始化',null,0,null,{staff:[{id:Utilities.getUuid(),name:person}]})
+    if(!db.getSheetByName('价钱表')&&!db.getSheetByName('人员记录'))arrangeSheets_(db,sh,props)
   } finally {
     lock.releaseLock()
   }
@@ -47,7 +49,8 @@ function initializeStock() {
 function loginBrand_(){
   const row=Number(PropertiesService.getScriptProperties().getProperty('brandRow'))
   if(!row)return {}
-  const sh=database_()
+  const ledger=database_()
+  const sh=ledger&&(linkedSheet_(ledger,'settingsId')||ledger)
   if(!sh||row>sh.getLastRow())return {}
   const brand=JSON.parse(sh.getRange(row,11).getValue()||'{}').brand
   return brand?{name:brand.name,logo:brand.logo}:{}
@@ -80,15 +83,18 @@ function admin_(pw) {
   props.setProperty('fails','0')
 }
 function write_(sh,name,type,p,delta,o,data) {
+  if(!p)sh=linkedSheet_(sh,'settingsId')||sh
   const safe = s=>s ? "'"+s : ''
   sh.appendRow([new Date(),safe(name),type,p?.id||'',safe(p?.name),delta,p?.qty??'',o?.id||'',o?.qty??'',safe(o?.note),JSON.stringify(data),p?.min??'',safe(data.person),data.p?.photo===undefined?'':'是'])
   SpreadsheetApp.flush()
 }
 function read_(sh) {
   check_(sh,'找不到流水表，请检查表格版本历史')
-  check_(sh.getLastRow()>1,'流水表没有记录。曾有库存请先恢复版本历史；全新空表请用 JX Stock → 修复空流水表。')
-  const s={products:[],orders:[],staff:[],rev:sh.getLastRow()}
-  for(const [raw] of sh.getRange(2,11,s.rev-1,1).getValues()){
+  const settings=linkedSheet_(sh,'settingsId')
+  const rev=sh.getLastRow()+(settings?settings.getLastRow()-1:0)
+  check_(rev>1,'流水表没有记录。曾有库存请先恢复版本历史；全新空表请用 JX Stock → 修复空流水表。')
+  const s={products:[],orders:[],staff:[],rev}
+  for(const [raw] of events_(sh).concat(settings?events_(settings):[])){
     if(!raw) continue
     let d
     try { d=JSON.parse(raw) } catch(e) { throw Error('流水表 K 列数据损坏，请检查版本历史') }
@@ -199,6 +205,10 @@ function change_(sh,s,a) {
     p.name=label_(a.name)
     p.min=number_(a.min,0)
     data.p={name:p.name,min:p.min}
+    if(a.price!==undefined){
+      check_(typeof a.price==='string' && (a.price===''||/^\d{1,9}(?:\.\d{1,2})?$/.test(a.price)),'单价需为非负金额，最多两位小数')
+      data.p.price=a.price===''?null:Number(a.price)
+    }
     if(a.photo!==undefined){
       check_(typeof a.photo==='string'&&a.photo.length<44000&&(!a.photo||/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(a.photo)),'照片格式或大小错误')
       data.p.photo=a.photo
@@ -236,7 +246,7 @@ function change_(sh,s,a) {
     data.p={...data.p,id:p.id,qty:p.qty}
   }
   write_(sh,actor.name,type,p,delta,o,data)
-  if(data.brand)PropertiesService.getScriptProperties().setProperty('brandRow',String(sh.getLastRow()))
+  if(data.brand)PropertiesService.getScriptProperties().setProperty('brandRow',String((linkedSheet_(sh,'settingsId')||sh).getLastRow()))
   if(data.words){
     const keys=['JX Stock','登录库存系统','使用管理员或员工账号','姓名','密码','登录','正在登录…','姓名或密码错误，未设置密码请联系管理员','登录失败次数过多，请五分钟后再试','请重新登录']
     const map=new Map(data.words)
@@ -290,7 +300,7 @@ function stock(a,knownRev,token){
     check_(session && session.expires>Date.now() && props.getProperty(session.key) &&
       (props.getProperty('version:'+session.key)||'legacy')===session.version,'请重新登录')
     const sh=database_()
-    if(!a && knownRev===sh.getLastRow())return null
+    if(!a && knownRev===revision_(sh))return null
     let s=read_(sh)
     const me=s.staff.find(x=>x.id===session.id)
     check_(me,'请重新登录')
@@ -299,6 +309,14 @@ function stock(a,knownRev,token){
       check_(admin || ['加货','取货','进货'].includes(a.type),'仅管理员可操作')
       change_(sh,s,{...a,actor:me.id})
       s=read_(sh)
+      if(['新增商品','编辑商品','恢复商品','删除商品'].includes(a.type)){
+        try{
+          const prices=linkedSheet_(sh,'pricesId')
+          if(prices)priceTable_(prices,s.products)
+        }catch(err){
+          s.warning='商品已保存，价钱表同步失败，请从表格菜单重新同步'
+        }
+      }
     }
     if(admin)s.archived=s.products.filter(p=>p.archived)
     s.products=s.products.filter(p=>!p.archived)
@@ -328,7 +346,7 @@ function resetAdminPassword_() {
     ui.alert('未找到匹配的库存配置，请检查是否打开了原始表格。')
     return
   }
-  if(sh.getLastRow()<2) return ui.alert('流水表为空，请先检查版本历史或修复空流水表。')
+  if(revision_(sh)<2) return ui.alert('流水表为空，请先检查版本历史或修复空流水表。')
   const first = ui.prompt('重置管理员密码', '请私下输入新密码，输入时可见。', ui.ButtonSet.OK_CANCEL)
   if (first.getSelectedButton() !== ui.Button.OK) return
   const pw = first.getResponseText()
@@ -360,6 +378,7 @@ function repairEmptyLedger_(){
     check_(owner && owner===Session.getActiveUser().getEmail() &&
       owner===Session.getEffectiveUser().getEmail(),'仅表格所有者可修复')
     check_(sh && props.getProperty('db')===db.getId(),'请打开已绑定的原始流水表')
+    check_(!props.getProperty("settingsId"),"已分表，请勿修复空流水")
     check_(sh.getLastRow()===0 || (sh.getLastRow()===1 &&
       sh.getRange(1,1).getValue()==='时间' && sh.getRange(1,11).getValue()==='数据'),
       '表格已有内容或表头不匹配，已停止修复。请检查版本历史。')
@@ -381,4 +400,92 @@ function repairEmptyLedger_(){
     write_(sh,name,'修复空流水表',null,0,null,{staff:[{id:Utilities.getUuid(),name}],actor:db.getOwner().getEmail()})
   }finally{lock.releaseLock()}
   ui.alert(props.getProperty('hash')?'已恢复管理员账号，请用原密码登录。':'请点击 JX Stock → 重置管理员密码 后登录。')
+}
+
+function linkedSheet_(sh,key){
+  const id=PropertiesService.getScriptProperties().getProperty(key)
+  if(!id)return null
+  const sheet=sh.getParent().getSheets().find(x=>String(x.getSheetId())===id)
+  check_(sheet,'找不到已绑定的工作表，请检查版本历史')
+  return sheet
+}
+function revision_(sh){
+  const settings=linkedSheet_(sh,'settingsId')
+  return sh.getLastRow()+(settings?settings.getLastRow()-1:0)
+}
+function events_(sh){
+  const count=sh.getLastRow()-1
+  return count>0?sh.getRange(2,11,count,1).getValues():[]
+}
+function priceTable_(sheet,products){
+  const values=products.filter(p=>!p.archived).map(p=>[
+    "'"+p.name,p.price??'',p.id
+  ])
+  const old=sheet.getLastRow()
+  if(values.length+1>sheet.getMaxRows())sheet.insertRowsAfter(sheet.getMaxRows(),values.length+1-sheet.getMaxRows())
+  if(values.length){
+    sheet.getRange(2,1,values.length,3).setValues(values)
+    sheet.getRange(2,2,values.length,1).setNumberFormat('"RM" #,##0.00')
+  }
+  if(old>values.length+1)sheet.getRange(values.length+2,1,old-values.length-1,3).clearContent()
+}
+function splitSheets_(){
+  const db=SpreadsheetApp.getActiveSpreadsheet()
+  const ui=SpreadsheetApp.getUi()
+  const props=PropertiesService.getScriptProperties()
+  const owner=db.getOwner()?.getEmail()
+  check_(owner && owner===Session.getActiveUser().getEmail() && owner===Session.getEffectiveUser().getEmail() && db.getId()===props.getProperty('db'),'请使用原表格所有者账号')
+  const lock=LockService.getScriptLock()
+  lock.waitLock(30000)
+  try{
+    arrangeSheets_(db,db.getSheetByName('流水'),props)
+  }finally{lock.releaseLock()}
+  ui.alert('价钱表已同步，人员和设置记录已分开。请在网站编辑商品价格。')
+}
+function arrangeSheets_(db,sh,props){
+  const state=read_(sh)
+  let settings=linkedSheet_(sh,'settingsId')
+  let prices=linkedSheet_(sh,'pricesId')
+  check_(prices||!db.getSheetByName('价钱表'),'已有同名价钱表，请先将原表改名')
+  check_(settings||!db.getSheetByName('人员记录'),'已有同名人员记录，请先将原表改名')
+  const moves=[]
+  events_(sh).forEach(([raw],i)=>{
+    if(!raw)return
+    const event=JSON.parse(raw)
+    if(!event.p&&!event.o)moves.push({row:i+2,raw,brand:!!event.brand})
+  })
+  if(moves.length)check_(sh.getLastColumn()<=14,'流水右侧有额外数据，请先备份并移走额外列')
+  if(!prices){
+    prices=db.insertSheet('价钱表')
+    prices.appendRow(['商品名称','单价 (RM)','商品 ID'])
+    prices.setFrozenRows(1)
+    prices.setColumnWidth(1,240)
+    prices.setColumnWidth(2,140)
+    prices.setColumnWidth(3,310)
+    props.setProperty('pricesId',String(prices.getSheetId()))
+  }
+  priceTable_(prices,state.products)
+  if(!settings){
+    check_(moves.length>0,'没有可迁移的人员记录')
+    settings=db.insertSheet('人员记录')
+    settings.appendRow(ledgerHeader_())
+    settings.setFrozenRows(1)
+    settings.hideColumns(11)
+    if(moves.length+1>settings.getMaxRows())settings.insertRowsAfter(settings.getMaxRows(),moves.length+1-settings.getMaxRows())
+    let brandRow=''
+    moves.forEach(({row,brand},i)=>{
+      sh.getRange(row,1,1,14).copyTo(settings.getRange(i+2,1,1,14),SpreadsheetApp.CopyPasteType.PASTE_VALUES,false)
+      if(brand)brandRow=String(i+2)
+    })
+    SpreadsheetApp.flush()
+    const copied=settings.getRange(2,1,moves.length,14).getValues()
+    check_(moves.every(({row},i)=>JSON.stringify(copied[i])===JSON.stringify(sh.getRange(row,1,1,14).getValues()[0])),
+      '复制检查失败，原流水保留')
+    props.setProperties({settingsId:String(settings.getSheetId()),brandRow})
+  }
+  // A retry after an interruption may still find already copied rows.
+  const saved=new Set(events_(settings).map(([raw])=>raw))
+  check_(moves.every(x=>saved.has(x.raw)),'发现未同步的旧版流水，已停止清理')
+  for(const {row} of moves.reverse())sh.deleteRow(row)
+  SpreadsheetApp.flush()
 }

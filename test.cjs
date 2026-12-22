@@ -196,3 +196,57 @@ archive('恢复商品')
 assert.equal(state.products[0].id,pid)
 assert.equal(state.products[0].qty,inventoryBefore)
 console.log('Product archive checks passed')
+
+// Simulate Google's separate sheets, including a ledger with only setup events.
+const sheets=[]
+function mockSheet(name,table=[]){
+  const sheet={
+    name,table,getSheetId:()=>sheets.indexOf(sheet),getParent:()=>db,
+    getLastRow:()=>table.length,getLastColumn:()=>14,getMaxRows:()=>1000,
+    setColumnWidth(){},setFrozenRows(){},hideColumns(){},
+    appendRow:r=>table.push(r),deleteRow:r=>table.splice(r-1,1),
+    getRange(r,c,n=1,m=1){
+      return {
+        getValues:()=>table.slice(r-1,r-1+n).map(row=>row.slice(c-1,c-1+m)),
+        getValue:()=>table[r-1][c-1],
+        setValues(values){values.forEach((row,i)=>table[r-1+i]=row)},
+        clearContent(){table.splice(r-1,n)},setNumberFormat(){},
+        copyTo(dest){dest.setValues(this.getValues())}
+      }
+    }
+  }
+  sheets.push(sheet)
+  return sheet
+}
+const db={getSheets:()=>sheets,getSheetByName:name=>sheets.find(x=>x.name===name),insertSheet:mockSheet}
+ctx.SpreadsheetApp.openById=()=>db
+ctx.SpreadsheetApp.CopyPasteType={PASTE_VALUES:1}
+const ledger=mockSheet('流水',[ctx.ledgerHeader_(),rows[1],rows.find(r=>r[2]==='人员设置')])
+const split=()=>ctx.arrangeSheets_(db,ledger,ctx.PropertiesService.getScriptProperties())
+split()
+split()
+const prices=db.getSheetByName('价钱表'),people=db.getSheetByName('人员记录')
+assert.equal(people.table.length,3)
+assert.equal(ledger.table.length,1)
+token=ctx.login('甲','new-test-pw')
+state=ctx.stock(null,null,token)
+const adminRun=(type,args)=>run(type,{password:'new-test-pw',...args})
+adminRun('新增商品',{name:'Tea',price:'12.50',qty:7,min:1})
+const tea=state.products[0].id
+assert.equal(prices.table[1][1],12.5)
+assert.equal(ledger.table[1][6],7)
+adminRun('人员设置',{name:'Sam',next:'test-password'})
+assert.equal(people.table.length,4)
+const sam=ctx.login('Sam','test-password')
+assert.equal(ctx.stock(null,null,sam).products[0].price,12.5)
+assert.throws(()=>adminRun('编辑商品',{pid:tea,name:'Tea',qty:7,min:1,price:'-1'}),/单价/)
+adminRun('编辑商品',{pid:tea,name:'Tea',qty:7,min:1,price:'0'})
+assert.equal(prices.table[1][1],0)
+adminRun('删除商品',{pid:tea})
+assert.equal(prices.table.length,1)
+adminRun('恢复商品',{pid:tea})
+assert.equal(prices.table[1][1],0)
+split()
+assert.equal(people.table.length,4)
+assert.equal(prices.table.length,2)
+console.log('Sheet separation, employee login and pricing passed')
