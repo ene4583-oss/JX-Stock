@@ -62,3 +62,36 @@ assert.equal(ctx.stock(null,state.rev),null)
 assert.equal(ctx.stock(null,state.rev-1).rev,state.rev)
 assert.deepEqual(rows.filter(r=>r[3]).map(r=>r[6]),[5,2,4,5,5,15,16,12])
 console.log('Refresh and sheet balances passed')
+
+const owner={getEmail:()=>'owner@example.org'}
+let inputs=[]
+ctx.Session={getActiveUser:()=>({getEmail:()=>''}),getEffectiveUser:()=>owner}
+ctx.SpreadsheetApp.getActiveSpreadsheet=()=>({getOwner:()=>owner,getId:()=>'db',getSheetByName:()=>sh})
+ctx.SpreadsheetApp.getUi=()=>({
+  ButtonSet:{},Button:{OK:'ok'},alert(){},
+  prompt(){const value=inputs.shift();return {getSelectedButton:()=>value==null?'cancel':'ok',getResponseText:()=>value}}
+})
+props.key='test-key'
+const before=rows.length
+inputs=['123','123']
+ctx.resetAdminPassword_()
+assert.equal(inputs.length,2)
+ctx.Session.getActiveUser=()=>owner
+for(const pair of [[],[' '],['1','2'],['1',null]]){
+  inputs=pair
+  ctx.resetAdminPassword_()
+}
+assert.equal(rows.length,before)
+assert.equal(props.hash,'8765')
+props.fails='5'
+props.until=String(Date.now()+300000)
+inputs=['new-test-pw','new-test-pw']
+ctx.resetAdminPassword_()
+assert.equal(rows.length,before+1)
+assert.equal(rows.at(-1)[2],'重置管理员密码')
+assert(!JSON.stringify(rows).includes('new-test-pw'))
+ctx.admin_('new-test-pw')
+assert.throws(()=>ctx.admin_('8765'),/密码错误/)
+assert.deepEqual(ctx.stock().products,state.products)
+assert.deepEqual(ctx.stock().orders,state.orders)
+console.log('Owner recovery passed')

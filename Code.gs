@@ -1,6 +1,7 @@
 function onOpen() {
   SpreadsheetApp.getUi().createMenu('JX Stock')
     .addItem('初始化', 'initializeStock')
+    .addItem('重置管理员密码', 'resetAdminPassword_')
     .addToUi()
 }
 
@@ -175,4 +176,39 @@ function stock(a, knownRev) {
     if(a) change_(sh,s,a)
     return {...(a?read_(sh):s),url:ScriptApp.getService().getUrl()}
   }finally{lock.releaseLock()}
+}
+
+// Private Sheets menu callback, unavailable to google.script.run.
+function resetAdminPassword_() {
+  const db = SpreadsheetApp.getActiveSpreadsheet()
+  const ui = SpreadsheetApp.getUi()
+  const props = PropertiesService.getScriptProperties()
+  const owner = db.getOwner()?.getEmail()
+  if (!owner || owner !== Session.getActiveUser().getEmail() ||
+      owner !== Session.getEffectiveUser().getEmail()) {
+    ui.alert('无法确认表格所有者身份，请使用所有者账号。')
+    return
+  }
+  const sh = db.getSheetByName('流水')
+  if (!sh || db.getId() !== props.getProperty('db') || !props.getProperty('key')) {
+    ui.alert('未找到匹配的库存配置，请检查是否打开了原始表格。')
+    return
+  }
+  const first = ui.prompt('重置管理员密码', '请私下输入新密码，输入时可见。', ui.ButtonSet.OK_CANCEL)
+  if (first.getSelectedButton() !== ui.Button.OK) return
+  const pw = first.getResponseText()
+  if (!pw.trim()) return ui.alert('密码不能为空，未作修改。')
+  const second = ui.prompt('再次输入新密码（输入时可见）', ui.ButtonSet.OK_CANCEL)
+  if (second.getSelectedButton() !== ui.Button.OK) return
+  if (pw !== second.getResponseText()) return ui.alert('两次密码不一致，未作修改。')
+  const lock = LockService.getScriptLock()
+  lock.waitLock(20000)
+  try {
+    const hash = digest_(pw)
+    write_(sh,owner,'重置管理员密码',null,0,null,{actor:owner})
+    props.setProperties({hash,fails:'0',until:'0'})
+  } finally {
+    lock.releaseLock()
+  }
+  ui.alert('密码已重置。请刷新库存网站，使用新密码。')
 }
