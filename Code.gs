@@ -100,25 +100,41 @@ function change_(sh,s,a) {
   const type=a.type
   const data={actor:actor.id}
   let p=s.products.find(x=>x.id===a.pid),o,delta=0
-  if(['修改订单','删除订单','编辑商品','新增商品','人员设置','更改密码'].includes(type)){
+  if(['修改订单','删除订单','编辑商品','新增商品','人员设置','删除员工','更改密码'].includes(type)){
     admin_(a.password)
     check_(s.rev===a.rev,'数据已更新，请刷新后重试')
   }
-  if(type==='人员设置'){
+  if(type==='人员设置'||type==='删除员工'){
     const staff=s.staff.map(x=>({...x}))
-    const name=label_(a.name)
-    check_(!staff.some(x=>x.name===name),'姓名已存在')
-    if(a.id){
-      const x=staff.find(x=>x.id===a.id)
-      check_(x,'人员不存在')
-      x.name=name
-    }else staff.push({id:Utilities.getUuid(),name})
+    const props=PropertiesService.getScriptProperties()
+    const index=staff.findIndex(x=>x.id===a.id)
+    check_(!a.id || index>0,'只能管理现有员工')
+    const id=a.id||Utilities.getUuid()
+    const key='employee:'+id
+    if(type==='删除员工'){
+      check_(index>0,'不可删除管理员')
+      data.person=staff.splice(index,1)[0].name
+      props.deleteProperty(key)
+      props.deleteProperty('version:'+key)
+    }else{
+      const name=label_(a.name)
+      check_(!staff.some(x=>x.id!==id&&x.name===name),'姓名已存在')
+      if(!a.id || a.next){
+        check_(typeof a.next==='string'&&a.next.trim(),'请设置员工密码')
+        props.setProperties({[key]:employeeDigest_(id,a.next), ['version:'+key]:Utilities.getUuid()})
+        CacheService.getScriptCache().remove('attempt:'+key)
+        data.passwordChanged=true
+      }
+      if(a.id)staff[index].name=name
+      else staff.push({id,name})
+      data.person=name
+    }
+    data.employeeId=id
     data.staff=staff
-    data.person=name
     p=null
   }else if(type==='更改密码'){
     check_(typeof a.next==='string'&&a.next.trim(),'新密码不能为空')
-    PropertiesService.getScriptProperties().setProperty('hash',digest_(a.next))
+    PropertiesService.getScriptProperties().setProperties({hash:digest_(a.next),'version:hash':Utilities.getUuid()})
     p=null
   }else if(type==='新增商品'||type==='编辑商品'){
     if(type==='新增商品') p={id:Utilities.getUuid(),qty:0}
@@ -164,20 +180,72 @@ function change_(sh,s,a) {
   }
   write_(sh,actor.name,type,p,delta,o,data)
 }
-function stock(a, knownRev) {
+function employeeDigest_(id,password){
+  const key=PropertiesService.getScriptProperties().getProperty('key')
+  return Utilities.base64Encode(Utilities.computeHmacSha256Signature(password,key+':employee:'+id))
+}
+function database_(){
+  const db=PropertiesService.getScriptProperties().getProperty('db')
+  check_(db,'请先在 Google 表格点击 JX Stock → 初始化')
+  return SpreadsheetApp.openById(db).getSheetByName('流水')
+}
+function login(name,password){
   const lock=LockService.getScriptLock()
   lock.waitLock(20000)
   try{
-    const db=PropertiesService.getScriptProperties().getProperty('db')
-    check_(db,'请先在 Google 表格点击 JX Stock → 初始化')
-    const sh=SpreadsheetApp.openById(db).getSheetByName('流水')
-    if (!a && knownRev === sh.getLastRow()) return null
-    const s=read_(sh)
-    if(a) change_(sh,s,a)
-    return {...(a?read_(sh):s),url:ScriptApp.getService().getUrl()}
+    const props=PropertiesService.getScriptProperties()
+    const cache=CacheService.getScriptCache()
+    const s=read_(database_())
+    const user=s.staff.find(x=>x.name===label_(name))
+    const admin=user===s.staff[0] && !!user
+    const key=admin?'hash':'employee:'+user?.id
+    const throttle='attempt:'+key
+    const tries=Number(cache.get(throttle))
+    check_(tries<5,'登录失败次数过多，请五分钟后再试')
+    const hash=props.getProperty(key)
+    if(!user || !hash || typeof password!=='string' || !password.trim() ||
+       (admin?digest_(password):employeeDigest_(user.id,password))!==hash){
+      cache.put(throttle,String(tries+1),300)
+      throw Error('姓名或密码错误，未设置密码请联系管理员')
+    }
+    cache.remove(throttle)
+    const token=Utilities.getUuid()+Utilities.getUuid()
+    const version=props.getProperty('version:'+key)||'legacy'
+    cache.put('session:'+token,JSON.stringify({id:user.id,key,version,expires:Date.now()+21600000}),21600)
+    return token
   }finally{lock.releaseLock()}
 }
-
+function logout(token){
+  if(typeof token==='string')CacheService.getScriptCache().remove('session:'+token)
+}
+function stock(a,knownRev,token){
+  const lock=LockService.getScriptLock()
+  lock.waitLock(20000)
+  try{
+    const props=PropertiesService.getScriptProperties()
+    const session=typeof token==='string' && JSON.parse(CacheService.getScriptCache().get('session:'+token)||'null')
+    check_(session && session.expires>Date.now() && props.getProperty(session.key) &&
+      (props.getProperty('version:'+session.key)||'legacy')===session.version,'请重新登录')
+    const sh=database_()
+    if(!a && knownRev===sh.getLastRow())return null
+    let s=read_(sh)
+    const me=s.staff.find(x=>x.id===session.id)
+    check_(me,'请重新登录')
+    const admin=me===s.staff[0] && session.key==='hash'
+    if(a){
+      check_(admin || ['加货','取货','进货'].includes(a.type),'仅管理员可操作')
+      change_(sh,s,{...a,actor:me.id})
+      s=read_(sh)
+    }
+    if(!admin){
+      s.orders=[]
+      s.staff=[]
+    }else{
+      s.staff=s.staff.map((x,i)=>({...x,enabled:i===0||!!props.getProperty('employee:'+x.id)}))
+    }
+    return {...s,me:{id:me.id,name:me.name,admin},url:ScriptApp.getService().getUrl()}
+  }finally{lock.releaseLock()}
+}
 // Private Sheets menu callback, unavailable to google.script.run.
 function resetAdminPassword_() {
   const db = SpreadsheetApp.getActiveSpreadsheet()
@@ -206,7 +274,8 @@ function resetAdminPassword_() {
   try {
     const hash = digest_(pw)
     write_(sh,owner,'重置管理员密码',null,0,null,{actor:owner})
-    props.setProperties({hash,fails:'0',until:'0'})
+    CacheService.getScriptCache().remove('attempt:hash')
+    props.setProperties({hash,'version:hash':Utilities.getUuid(),fails:'0',until:'0'})
   } finally {
     lock.releaseLock()
   }

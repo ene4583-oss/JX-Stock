@@ -1,9 +1,13 @@
 from playwright.sync_api import sync_playwright
 html=open('Index.html').read().replace("<?!= HtmlService.createHtmlOutputFromFile('QR').getContent() ?>",open('QR.html').read()).replace('<?= target ?>','abc')
-html=html.replace('refresh(true)\n</script>',"""rpc=async a=>{window.last=a;return {staff:[{id:'a',name:'Alice'}],products:[{id:'abc',name:'茶叶',qty:2,min:2}],orders:[],url:'https://example.org/exec'}}
+html=html.replace('<body>', '''<body><script>
+const google={script:{run:{
+ withSuccessHandler(fn){this.ok=fn;return this},withFailureHandler(fn){return this},
+ login(name){this.ok(name)},logout(){},
+ stock(a,rev,t){window.last=a;this.ok({me:{name:t,admin:t==='Alice'},staff:[{id:'a',name:'Alice'},{id:'b',name:'Bob'}],products:[{id:'abc',name:'茶叶',qty:2,min:2}],orders:[],url:'https://example.org/exec'})}
+}}}
 window.print=()=>window.printed=true
-refresh(true)
-</script>""")
+</script>''')
 with sync_playwright() as w:
  b=w.chromium.launch(executable_path='/usr/bin/chromium',args=['--no-sandbox'])
  p=b.new_page(viewport={'width':375,'height':812})
@@ -11,22 +15,37 @@ with sync_playwright() as w:
  p.set_default_timeout(2500)
  p.clock.install()
  p.set_content(html)
+ def login(name):
+  p.fill('[name=username]',name)
+  p.fill('#login [name=password]','test')
+  p.click('#enter')
+ login('Bob')
+ assert p.locator('#nav button').count()==1 and '待到货' not in p.inner_text('#content')
  assert p.locator('dialog').is_visible()
  p.clock.fast_forward(30000)
- assert p.evaluate('modal.open && actor.value===""')
- p.select_option('dialog select','a')
+ assert p.evaluate('modal.open && !document.querySelector("select[name=actor]")')
+
  p.get_by_text('+',exact=True).click()
  p.click('#save')
  p.wait_for_selector('dialog',state='hidden')
  assert p.evaluate('last.qty===2 && last.pid==="abc" && last.type==="取货"')
  assert p.locator('.low').count()==1
  assert p.evaluate('document.body.scrollWidth')<=375
- p.evaluate("window.calls=0;const old=rpc;rpc=async()=>{calls++;const d=await old(null);d.products[0].qty=9;return d};void 0")
+ p.evaluate("window.calls=0;window.old=rpc;rpc=async()=>{calls++;const d=await old(null);d.products[0].qty=9;return d};void 0")
  p.clock.fast_forward(30000)
- assert p.evaluate("calls===1 && actor.value==='a' && s.products[0].qty===9")
+ assert p.evaluate("calls===1 && s.me.name==='Bob' && s.products[0].qty===9")
  p.uncheck('#auto')
  p.clock.fast_forward(30000)
  assert p.evaluate('calls===1')
+ p.evaluate('rpc=old;void 0')
+ p.click('text=退出')
+ assert p.locator('#login').is_visible()
+ login('Alice')
+ p.click('dialog button[aria-label=关闭]')
+ p.click('text=设置')
+ p.click('text=改名 / 改密码')
+ assert p.locator('[name=next]').is_visible()
+ p.click('dialog button[aria-label=关闭]')
  p.click('text=打印 QR')
  p.click('text=全选当前列表')
  p.click('text=打印选中项')
@@ -39,5 +58,5 @@ with sync_playwright() as w:
  p.emulate_media(media="screen")
  p.click('text=编辑商品')
  p.click('.actions button')
- assert p.locator('[name=password]').is_visible()
+ assert p.locator('dialog [name=password]').is_visible()
  print('Mobile UI passed')
