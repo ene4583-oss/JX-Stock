@@ -18,7 +18,7 @@ function onOpen() {
     .addItem('修复空流水表', 'repairEmptyLedger_')
     .addItem('分离记录并同步价钱表','splitSheets_')
     .addItem('同步库存和操作记录','syncReports_')
-    .addItem('以当前价钱表为准并开启自动同步','syncCurrentPrices_')
+    .addItem('以当前价钱表为准并开启自动同步','startJXSync')
     .addItem('仅重排 C 栏编号（从 001 开始）','resetProductID')
     .addItem('按价钱表顺序重新编号并同步','renumberPrices_')
     .addItem('启用价钱表双向同步','enablePriceSync_')
@@ -760,7 +760,9 @@ function priceOwner_(db,user){
     '无法确认表格所有者，请由所有者在 JX Stock 菜单点击「导入价钱表变更」')
   return owner
 }
-function syncCurrentPrices_(){enablePriceSync_('current')}
+function startJXSync() {
+  enablePriceSync_('current')
+}
 function renumberPrices_(){enablePriceSync_(true)}
 function enablePriceSync_(renumber=false){
   const db=SpreadsheetApp.getActiveSpreadsheet(),ui=SpreadsheetApp.getUi()

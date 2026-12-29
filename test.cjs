@@ -459,13 +459,13 @@ assert.deepEqual(list.table.slice(1),[['A',10,'001',4],['A',5,'002',8],['  ','',
 assert.equal(inboundLedger.table.length,ledgerSize)
 assert.throws(()=>editSheet(2),/暂停/)
 console.log('Sheet-only duplicate names and blank rows passed')
-ctx.syncCurrentPrices_()
+ctx.startJXSync()
 assert.equal(props.sheetOnlyCodes,undefined)
 assert.equal(triggers.length,1)
 const liveProducts=()=>ctx.stock(null,null,userToken).products
 const firstIDs=liveProducts().map(p=>p.id)
 assert.equal(firstIDs.length,3)
-ctx.syncCurrentPrices_()
+ctx.startJXSync()
 assert.deepEqual(liveProducts().map(p=>p.id),firstIDs)
 list.table[2][3]=19
 editSheet(3)
@@ -480,3 +480,9 @@ console.log('Current sheet activation and continued two-way sync passed')
 ctx.stock({type:'新增商品',name:'Web',password:'new-test-pw',rev:ctx.stock(null,null,userToken).rev,price:'3',min:1,qty:6},null,userToken)
 assert.equal(list.table[5][2],'005')
 assert.equal(list.table[5][3],6)
+const menuItems=[]
+const menu={addItem(label,fn){menuItems.push([label,fn]);return this},addToUi(){}}
+ctx.SpreadsheetApp.getUi=()=>({createMenu:()=>menu})
+ctx.onOpen()
+assert.ok(menuItems.some(([label,fn])=>label==='以当前价钱表为准并开启自动同步'&&fn==='startJXSync'))
+console.log('Direct sync entry and menu binding passed')
