@@ -18,6 +18,7 @@ function onOpen() {
     .addItem('修复空流水表', 'repairEmptyLedger_')
     .addItem('分离记录并同步价钱表','splitSheets_')
     .addItem('同步库存和操作记录','syncReports_')
+    .addItem('仅重排 C 栏编号（从 001 开始）','resetProductID')
     .addItem('按价钱表顺序重新编号并同步','renumberPrices_')
     .addItem('启用价钱表双向同步','enablePriceSync_')
     .addItem('导入价钱表变更','importPriceChanges_')
@@ -766,7 +767,7 @@ function enablePriceSync_(renumber=false){
     renumber?'从上到下按名称匹配，C 栏从 001 重排。新名称会新增商品，B 栏为空会清除价格，D 栏为实际库存。未列商品保留在网站末尾。将启用双向同步，请先备份。继续吗？':
     '将按价钱表当前内容新增商品、修改名称和价格，并将 D 栏设为实际库存。请先核对表格，确保只有可信管理员有编辑权限。继续吗？',ui.ButtonSet.YES_NO)
   if(answer!==ui.Button.YES)return
-  const message=importPrices_(db,null,renumber)
+  const message=importPrices_(db,null,renumber,true)
   const installed=ScriptApp.getProjectTriggers().some(t=>t.getHandlerFunction()==='priceEdited_'&&t.getTriggerSourceId()===db.getId())
   if(!installed)ScriptApp.newTrigger('priceEdited_').forSpreadsheet(db).onEdit().create()
   PropertiesService.getScriptProperties().setProperty('priceSync','on')
@@ -804,6 +805,7 @@ function priceSnapshot_(sheet){
   })
 }
 function checkPriceEdits_(sheet,products){
+  check_(!PropertiesService.getScriptProperties().getProperty('sheetOnlyCodes'),'价钱表已单独编号，请先核对网站商品对应关系再恢复同步')
   if(!sheet||PropertiesService.getScriptProperties().getProperty('priceSync')!=='on')return
   const active=new Map(products.filter(listedPrice_).map(p=>[p.code,p]))
   const warning='价钱表有未同步的变更，请等待同步或由所有者点击「导入价钱表变更」'
@@ -879,17 +881,21 @@ function ensureRows_(sheet,last){
   const max=sheet.getMaxRows()
   if(last>max)sheet.insertRowsAfter(max,last-max)
 }
-function importPrices_(db,range,renumber=false){
+function importPrices_(db,range,renumber=false,resume=false){
   const owner=db.getOwner().getEmail()
   const lock=writeLock_('价钱表录入')
   try{
+    check_(resume||!PropertiesService.getScriptProperties().getProperty('sheetOnlyCodes'),'自动导入已暂停，请先核对商品编号')
     const sh=db.getSheetByName('流水')
     const sheet=linkedSheet_(sh,'pricesId')
     check_(sheet&&sheet.getRange(1,4).getValue()==='当前库存','请先检查绑定的价钱表及 D 栏表头')
     const state=read_(sh)
     const rows=priceSnapshot_(sheet)
     const changes=planPriceChanges_(rows,state.products,range?.getRow()??2,range?.getLastRow()??Infinity,renumber)
-    if(!changes.length)return '没有需要导入的变更。'
+    if(!changes.length){
+      if(resume)PropertiesService.getScriptProperties().deleteProperty('sheetOnlyCodes')
+      return '没有需要导入的变更。'
+    }
     const start=sh.getLastRow()+1
     const time=new Date()
     const records=changes.map(({old,p,delta})=>[
@@ -914,8 +920,10 @@ function importPrices_(db,range,renumber=false){
     }
     const empty=fields.filter(c=>c.fillQty&&!c.p.qty).map(c=>'D'+c.row)
     if(empty.length)sheet.getRangeList(empty).setValue(0)
+
     for(const c of fields)if(c.fillQty&&c.p.qty)sheet.getRange(c.row,4).setValue(c.p.qty)
     SpreadsheetApp.flush()
+    if(resume)PropertiesService.getScriptProperties().deleteProperty("sheetOnlyCodes")
     try{
       const report=linkedSheet_(sh,'operationsId')
       if(report){
@@ -937,4 +945,29 @@ function importPrices_(db,range,renumber=false){
     }
     return '新增 '+additions.length+' 件商品，更新 '+(changes.length-additions.length)+' 件商品。'
   }finally{lock.releaseLock()}
+}
+
+// Sheet-only numbering. Never replay or match products against the ledger here.
+function resetProductID(){
+  const db=SpreadsheetApp.getActiveSpreadsheet()
+  priceOwner_(db)
+  const ui=SpreadsheetApp.getUi()
+  if(ui.alert('仅重排 C 栏编号','按价钱表行序从 001 编号，同名分开，空行清除旧编号。网站编号不变，自动导入将暂停。请先备份，继续吗？',ui.ButtonSet.YES_NO)!==ui.Button.YES)return
+  const lock=writeLock_('仅重排 C 栏编号')
+  let count=0
+  try{
+    const sheet=db.getSheetByName('价钱表')
+    check_(sheet,'找不到价钱表')
+    const n=sheet.getLastRow()-1
+    check_(n>0,'价钱表没有商品')
+    const names=sheet.getRange(2,1,n,1).getValues()
+    const ids=names.map(([name])=>[String(name).trim()?productNumber_(count++):''])
+    check_(count>0,'A 栏没有商品名称，未修改编号')
+    const range=sheet.getRange(2,3,n,1)
+    PropertiesService.getScriptProperties().setProperty('sheetOnlyCodes','yes')
+    range.setNumberFormat('@')
+    range.setValues(ids)
+    SpreadsheetApp.flush()
+  }finally{lock.releaseLock()}
+  ui.alert('已编号 '+count+' 件商品。仅更新价钱表 C 栏，网站未同步。')
 }
