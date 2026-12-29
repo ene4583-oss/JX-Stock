@@ -502,8 +502,9 @@ function arrangeSheets_(db,sh,props){
   const state=read_(sh)
   let settings=linkedSheet_(sh,'settingsId')
   let prices=linkedSheet_(sh,'pricesId')
-  check_(prices||!db.getSheetByName('价钱表'),'已有同名价钱表，请先将原表改名')
-  check_(settings||!db.getSheetByName('人员记录'),'已有同名人员记录，请先将原表改名')
+  const priorPrices=db.getSheetByName('价钱表')
+  const priorStaff=db.getSheetByName('人员记录')
+  check_(prices||!priorPrices?.getLastRow(),'已有未绑定的价钱表，请先将原表改名保留，再同步')
   const moves=[]
   events_(sh).forEach(([raw],i)=>{
     if(!raw)return
@@ -511,8 +512,17 @@ function arrangeSheets_(db,sh,props){
     if(!event.p&&!event.o)moves.push({row:i+2,raw,brand:!!event.brand})
   })
   if(moves.length)check_(sh.getLastColumn()<=14,'流水右侧有额外数据，请先备份并移走额外列')
+  // A previous copy may have stopped before the sheet ID was saved.
+  let resume=0
+  if(!settings&&priorStaff?.getLastRow()){
+    resume=priorStaff.getLastRow()-1
+    const header=priorStaff.getRange(1,1,1,14).getValues()[0]
+    check_(JSON.stringify(header)===JSON.stringify(ledgerHeader_()) &&
+      resume<=moves.length && events_(priorStaff).every(([raw],i)=>raw===moves[i].raw),
+      '人员记录与流水不匹配，未覆盖原表。请先检查表格版本历史')
+  }
   if(!prices){
-    prices=db.insertSheet('价钱表')
+    prices=priorPrices||db.insertSheet('价钱表')
     prices.appendRow(['商品名称','单价 (RM)','商品 ID','当前库存'])
     prices.setFrozenRows(1)
     prices.setColumnWidth(1,240)
@@ -523,16 +533,18 @@ function arrangeSheets_(db,sh,props){
   priceTable_(prices,state.products)
   if(!settings){
     check_(moves.length>0,'没有可迁移的人员记录')
-    settings=db.insertSheet('人员记录')
-    settings.appendRow(ledgerHeader_())
+    settings=priorStaff||db.insertSheet('人员记录')
+    if(!settings.getLastRow())settings.appendRow(ledgerHeader_())
     settings.setFrozenRows(1)
     settings.hideColumns(11)
     if(moves.length+1>settings.getMaxRows())settings.insertRowsAfter(settings.getMaxRows(),moves.length+1-settings.getMaxRows())
     let brandRow=''
     moves.forEach(({row,brand},i)=>{
-      sh.getRange(row,1,1,14).copyTo(settings.getRange(i+2,1,1,14),SpreadsheetApp.CopyPasteType.PASTE_VALUES,false)
+      if(i>=resume)sh.getRange(row,1,1,14).copyTo(settings.getRange(i+2,1,1,14),SpreadsheetApp.CopyPasteType.PASTE_VALUES,false)
       if(brand)brandRow=String(i+2)
     })
+    // PASTE_VALUES can leave dates formatted as serial numbers.
+    settings.getRange(2,1,moves.length,1).setNumberFormat('yyyy-mm-dd hh:mm:ss')
     SpreadsheetApp.flush()
     const copied=settings.getRange(2,1,moves.length,14).getValues()
     check_(moves.every(({row},i)=>JSON.stringify(copied[i])===JSON.stringify(sh.getRange(row,1,1,14).getValues()[0])),
@@ -552,8 +564,9 @@ function operationSheet_(sh){
   const existing=linkedSheet_(sh,'operationsId')
   if(existing)return existing
   const db=sh.getParent()
-  check_(!db.getSheetByName('操作记录'),'已有同名操作记录，请先将原表改名')
-  const report=db.insertSheet('操作记录')
+  const prior=db.getSheetByName('操作记录')
+  check_(!prior?.getLastRow(),'已有未绑定的操作记录，请先将原表改名保留，再同步')
+  const report=prior||db.insertSheet('操作记录')
   report.appendRow(['时间','操作人','操作','商品名称','照片','本次数量','库存变动','操作后库存','备注','订单 ID','商品 ID'])
   report.setFrozenRows(1)
   report.getRange(1,1,1,11).setBackground('#16233b').setFontColor('#ffffff').setFontWeight('bold')
@@ -610,8 +623,10 @@ function syncReports_(){
     const photos=[]
     try{
       const sh=database_()
+      if(!props.getProperty('pricesId')||!props.getProperty('settingsId')){
+        arrangeSheets_(db,sh,props)
+      }
       prices=linkedSheet_(sh,'pricesId')
-      check_(prices&&linkedSheet_(sh,'settingsId'),'请先分离记录并同步价钱表')
       report=operationSheet_(sh)
       const state=read_(sh)
       priceTable_(prices,state.products)

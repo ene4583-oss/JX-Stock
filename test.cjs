@@ -201,7 +201,7 @@ console.log('Product archive checks passed')
 const sheets=[]
 function mockSheet(name,table=[]){
   const sheet={
-    name,table,getSheetId:()=>sheets.indexOf(sheet),getParent:()=>db,
+    name,table,getImages:()=>[],getSheetId:()=>sheets.indexOf(sheet),getParent:()=>db,
     getLastRow:()=>table.length,getLastColumn:()=>Math.max(0,...table.map(r=>r.length)),getMaxRows:()=>1000,
     setRowHeight(){},getFilter:()=>null,getConditionalFormatRules:()=>[],setConditionalFormatRules(){},setRowHeights(){},setColumnWidth(){},setFrozenRows(){},hideColumns(){},
     appendRow:r=>table.push(r),deleteRow:r=>table.splice(r-1,1),
@@ -345,3 +345,26 @@ ctx.applyEvent_(legacy,{p:{id:'legacy-uuid',qty:5}})
 assert.equal(legacy.products[0].code,'001')
 assert.equal(legacy.products[0].id,'legacy-uuid')
 console.log('Display codes and legacy IDs passed')
+
+// Sync directly after setup or an interrupted staff-sheet copy.
+for(const mode of ['new','partial','conflict']){
+  delete ctx.Sheets
+  for(const key of ['pricesId','settingsId','operationsId','nativePriceTable'])delete props[key]
+  sheets.length=0
+  const original=mockSheet('流水',[ctx.ledgerHeader_(),people.table[1],people.table[2],ledger.table[1]])
+  if(mode==='partial')mockSheet('人员记录',[ctx.ledgerHeader_(),people.table[1]])
+  if(mode==='conflict'){
+    mockSheet('人员记录',[['unrelated']])
+    assert.throws(()=>ctx.syncReports_(),/不匹配/)
+    assert.equal(original.table.length,4)
+    continue
+  }
+  ctx.syncReports_()
+  ctx.syncReports_()
+  assert.equal(original.table.length,2)
+  assert.equal(db.getSheetByName('人员记录').table.length,3)
+  assert.equal(db.getSheetByName('操作记录').table.length,2)
+  assert.equal(db.getSheetByName('价钱表').table[1][2],'001')
+  assert(ctx.login('甲','new-test-pw'))
+}
+console.log('One-click setup, interrupted copy recovery and conflict protection passed')
