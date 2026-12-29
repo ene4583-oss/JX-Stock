@@ -18,6 +18,7 @@ function onOpen() {
     .addItem('修复空流水表', 'repairEmptyLedger_')
     .addItem('分离记录并同步价钱表','splitSheets_')
     .addItem('同步库存和操作记录','syncReports_')
+    .addItem('以当前价钱表为准并开启自动同步','syncCurrentPrices_')
     .addItem('仅重排 C 栏编号（从 001 开始）','resetProductID')
     .addItem('按价钱表顺序重新编号并同步','renumberPrices_')
     .addItem('启用价钱表双向同步','enablePriceSync_')
@@ -124,7 +125,7 @@ function read_(sh,staffOnly=false) {
 // Ledger creation order includes archived items. Keep UUIDs for QR and order links.
 function listedPrice_(p){return !p.archived&&!p.priceOmitted}
 function nextIndex_(products){
-  return products.reduce((n,p)=>Math.max(n,Number(p.code)||0),products.length)
+  return products.reduce((n,p)=>p.retired&&p.archived?n:Math.max(n,Number(p.code)||0),0)
 }
 function productNumber_(index){return String(index+1).padStart(3,'0')}
 function applyEvent_(s,d){
@@ -759,17 +760,20 @@ function priceOwner_(db,user){
     '无法确认表格所有者，请由所有者在 JX Stock 菜单点击「导入价钱表变更」')
   return owner
 }
+function syncCurrentPrices_(){enablePriceSync_('current')}
 function renumberPrices_(){enablePriceSync_(true)}
 function enablePriceSync_(renumber=false){
   const db=SpreadsheetApp.getActiveSpreadsheet(),ui=SpreadsheetApp.getUi()
   priceOwner_(db)
-  const answer=ui.alert(renumber?'按价钱表顺序重新编号并同步':'启用价钱表双向同步',
+  if(PropertiesService.getScriptProperties().getProperty('sheetOnlyCodes'))renumber='current'
+  const answer=ui.alert(renumber==='current'?'以当前价钱表为准并开启自动同步':renumber?'按价钱表顺序重新编号并同步':'启用价钱表双向同步',
+    renumber==='current'?'按当前行序从 001 编号。按名称保留原商品，同名按原编号升序逐行对应，请核对二维码。未列商品归档，有待到货进货单的保留。B 空白清除价格，D 空白沿用原库存，新品默认 0。请先备份，继续吗？':
     renumber?'从上到下按名称匹配，C 栏从 001 重排。新名称会新增商品，B 栏为空会清除价格，D 栏为实际库存。未列商品保留在网站末尾。将启用双向同步，请先备份。继续吗？':
     '将按价钱表当前内容新增商品、修改名称和价格，并将 D 栏设为实际库存。请先核对表格，确保只有可信管理员有编辑权限。继续吗？',ui.ButtonSet.YES_NO)
   if(answer!==ui.Button.YES)return
-  const message=importPrices_(db,null,renumber,true)
   const installed=ScriptApp.getProjectTriggers().some(t=>t.getHandlerFunction()==='priceEdited_'&&t.getTriggerSourceId()===db.getId())
   if(!installed)ScriptApp.newTrigger('priceEdited_').forSpreadsheet(db).onEdit().create()
+  const message=importPrices_(db,null,renumber,true)
   PropertiesService.getScriptProperties().setProperty('priceSync','on')
   ui.alert('双向同步已启用。'+message)
 }
@@ -801,7 +805,7 @@ function priceSnapshot_(sheet){
   return range.getValues().map((cells,i)=>{
     const [name,price,code,qty]=cells
     return {row:i+2,name,price,rawCode:code,code:code===''?'':String(code).trim().padStart(3,'0'),qty,
-      formula:formulas[i].some(Boolean),blank:cells.every(v=>v==='')}
+      formula:formulas[i].some(Boolean),blank:cells.every(v=>String(v).trim()==='')}
   })
 }
 function checkPriceEdits_(sheet,products){
@@ -818,7 +822,8 @@ function checkPriceEdits_(sheet,products){
   }
   check_(!active.size,warning)
 }
-function planPriceChanges_(rows,products,first,last,renumber=false){
+function planPriceChanges_(rows,products,first,last,renumber=false,orders=[]){
+  const current=renumber==='current'
   const active=new Map(products.filter(listedPrice_).map(p=>[p.code,p]))
   const seen=new Set(),changes=[]
   const key=name=>String(name).trim().normalize('NFKC').toLowerCase()
@@ -832,6 +837,8 @@ function planPriceChanges_(rows,products,first,last,renumber=false){
       if(!names.has(k))names.set(k,[])
       names.get(k).push(p)
     }
+    if(current)for(const group of names.values())
+      group.sort((a,b)=>Number(a.code)-Number(b.code))
   }else{
     for(const r of rows){
       if(!r.code)continue
@@ -849,12 +856,17 @@ function planPriceChanges_(rows,products,first,last,renumber=false){
     check_(name&&name.length<=40,prefix+'商品名称需为 1–40 字')
     if(renumber){
       const matches=names.get(key(name))||[]
+      if(current){
+        old=matches.shift()
+        if(old)used.add(old.id)
+      }else{
       old=matches.length===1?matches[0]:matches.find(p=>p.code===r.code)
       check_(!matches.length||old&&!used.has(old.id),prefix+'同名商品无法区分，请核对名称及原编号')
       if(!old){
         check_(!seen.has(key(name)),prefix+'新增商品重名，请加上规格区分')
         seen.add(key(name))
       }else used.add(old.id)
+      }
     }
     const price=r.price===''?null:Number(r.price)
     check_(price===null||/^\d{1,9}(?:\.\d{1,2})?$/.test(String(r.price)),prefix+'单价应为非负金额，最多两位小数')
@@ -869,6 +881,11 @@ function planPriceChanges_(rows,products,first,last,renumber=false){
   if(renumber){
     for(const old of products){
       if(old.archived||used.has(old.id))continue
+      if(current&&!orders.some(o=>o.pid===old.id&&o.kind==='进货')){
+        const p={id:old.id,code:old.code,name:old.name,qty:old.qty,min:old.min,archived:true,retired:true}
+        changes.push({old,p,delta:0})
+        continue
+      }
       const code=productNumber_(next++)
       if(old.priceOmitted&&old.code===code)continue
       const p={id:old.id,code,name:old.name,qty:old.qty,min:old.min,priceOmitted:true}
@@ -885,13 +902,13 @@ function importPrices_(db,range,renumber=false,resume=false){
   const owner=db.getOwner().getEmail()
   const lock=writeLock_('价钱表录入')
   try{
-    check_(resume||!PropertiesService.getScriptProperties().getProperty('sheetOnlyCodes'),'自动导入已暂停，请先核对商品编号')
+    check_(renumber==='current'||!PropertiesService.getScriptProperties().getProperty('sheetOnlyCodes'),'自动导入已暂停，请先核对商品编号')
     const sh=db.getSheetByName('流水')
     const sheet=linkedSheet_(sh,'pricesId')
     check_(sheet&&sheet.getRange(1,4).getValue()==='当前库存','请先检查绑定的价钱表及 D 栏表头')
     const state=read_(sh)
     const rows=priceSnapshot_(sheet)
-    const changes=planPriceChanges_(rows,state.products,range?.getRow()??2,range?.getLastRow()??Infinity,renumber)
+    const changes=planPriceChanges_(rows,state.products,range?.getRow()??2,range?.getLastRow()??Infinity,renumber,state.orders)
     if(!changes.length){
       if(resume)PropertiesService.getScriptProperties().deleteProperty('sheetOnlyCodes')
       return '没有需要导入的变更。'
@@ -899,7 +916,7 @@ function importPrices_(db,range,renumber=false,resume=false){
     const start=sh.getLastRow()+1
     const time=new Date()
     const records=changes.map(({old,p,delta})=>[
-      time,"'"+owner,old?'编辑商品':'新增商品',"'"+p.code,"'"+p.name,delta,p.qty,'','','价钱表录入',
+      time,"'"+owner,p.archived?'删除商品':old?'编辑商品':'新增商品',"'"+p.code,"'"+p.name,delta,p.qty,'','','价钱表录入',
       JSON.stringify({actor:owner,source:'价钱表',p}),p.min,'',''
     ])
     ensureRows_(sh,start+records.length-1)
