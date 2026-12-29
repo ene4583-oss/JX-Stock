@@ -18,6 +18,8 @@ function onOpen() {
     .addItem('修复空流水表', 'repairEmptyLedger_')
     .addItem('分离记录并同步价钱表','splitSheets_')
     .addItem('同步库存和操作记录','syncReports_')
+    .addItem('启用价钱表双向同步','enablePriceSync_')
+    .addItem('导入价钱表变更','importPriceChanges_')
     .addToUi()
 }
 
@@ -340,6 +342,9 @@ function stock(a,knownRev,token){
     const admin=me===s.staff[0] && session.key==='hash'
     if(a){
       check_(admin || ['加货','取货','进货'].includes(a.type),'仅管理员可操作')
+      if(['新增商品','编辑商品','删除商品','恢复商品','取货','进货','加货','到货','删除订单','修改订单'].includes(a.type)){
+        checkPriceEdits_(linkedSheet_(sh,'pricesId'),s.products)
+      }
       const changed=change_(sh,s,{...a,actor:me.id})
       if(changed){
         try{
@@ -534,6 +539,7 @@ function arrangeSheets_(db,sh,props){
       props.setProperty('priceFilter',String(prices.getSheetId()))
     }
   }
+  checkPriceEdits_(prices,state.products)
   priceTable_(prices,state.products)
   if(!settings){
     check_(moves.length>0,'没有可迁移的人员记录')
@@ -633,6 +639,7 @@ function syncReports_(){
       prices=linkedSheet_(sh,'pricesId')
       report=operationSheet_(sh)
       const state=read_(sh)
+      checkPriceEdits_(prices,state.products)
       priceTable_(prices,state.products)
       const count=sh.getLastRow()-1
       const codes=new Map(state.products.map(p=>[p.id,p.code]))
@@ -731,4 +738,159 @@ function formatPrices_(sheet){
     props.setProperty('priceFilter',id)
   }
   return '已套用价钱表格式及筛选。'
+}
+
+
+// Installed by the spreadsheet owner. No public RPC can invoke these handlers.
+function priceOwner_(db,user){
+  const owner=db.getOwner()?.getEmail()
+  const email=user?.getEmail()||Session.getActiveUser().getEmail()
+  check_(owner && owner===email && owner===Session.getEffectiveUser().getEmail() &&
+    db.getId()===PropertiesService.getScriptProperties().getProperty('db'),
+    '无法确认表格所有者，请由所有者在 JX Stock 菜单点击「导入价钱表变更」')
+  return owner
+}
+function enablePriceSync_(){
+  const db=SpreadsheetApp.getActiveSpreadsheet(),ui=SpreadsheetApp.getUi()
+  priceOwner_(db)
+  const answer=ui.alert('启用价钱表双向同步',
+    '将按价钱表当前内容新增商品、修改名称和价格，并将 D 栏设为实际库存。请先核对表格，确保只有可信管理员有编辑权限。继续吗？',ui.ButtonSet.YES_NO)
+  if(answer!==ui.Button.YES)return
+  const message=importPrices_(db)
+  const installed=ScriptApp.getProjectTriggers().some(t=>t.getHandlerFunction()==='priceEdited_'&&t.getTriggerSourceId()===db.getId())
+  if(!installed)ScriptApp.newTrigger('priceEdited_').forSpreadsheet(db).onEdit().create()
+  PropertiesService.getScriptProperties().setProperty('priceSync','on')
+  ui.alert('双向同步已启用。'+message)
+}
+function importPriceChanges_(){
+  const db=SpreadsheetApp.getActiveSpreadsheet()
+  priceOwner_(db)
+  const ui=SpreadsheetApp.getUi()
+  if(ui.alert('导入价钱表变更','按当前价钱表更新所有差异，包括库存数量。继续吗？',ui.ButtonSet.YES_NO)===ui.Button.YES)
+    ui.alert(importPrices_(db))
+}
+function priceEdited_(e){
+  const props=PropertiesService.getScriptProperties()
+  if(!e?.range||props.getProperty('priceSync')!=='on'||e.range.getColumn()>4||
+     String(e.range.getSheet().getSheetId())!==props.getProperty('pricesId'))return
+  try{
+    priceOwner_(e.source,e.user)
+    check_(e.range.getRow()>1,'请保留第一行表头')
+    e.source.toast(importPrices_(e.source,e.range),'JX Stock',6)
+  }catch(err){
+    e.source.toast(err.message,'JX Stock · 请核对同步状态',15)
+    throw err
+  }
+}
+function priceSnapshot_(sheet){
+  const count=sheet.getLastRow()-1
+  if(count<1)return []
+  const range=sheet.getRange(2,1,count,4)
+  const formulas=range.getFormulas()
+  return range.getValues().map((cells,i)=>{
+    const [name,price,code,qty]=cells
+    return {row:i+2,name,price,code:code===''?'':String(code).trim().padStart(3,'0'),qty,
+      formula:formulas[i].some(Boolean),blank:cells.every(v=>v==='')}
+  })
+}
+function checkPriceEdits_(sheet,products){
+  if(!sheet||PropertiesService.getScriptProperties().getProperty('priceSync')!=='on')return
+  const active=new Map(products.filter(p=>!p.archived).map(p=>[p.code,p]))
+  const warning='价钱表有未同步的变更，请等待同步或由所有者点击「导入价钱表变更」'
+  for(const row of priceSnapshot_(sheet)){
+    if(row.blank)continue
+    const p=active.get(row.code)
+    check_(p&&!row.formula&&String(row.name).trim()===p.name&&
+      (row.price===''?null:Number(row.price))===(p.price??null)&&row.qty!==''&&Number(row.qty)===p.qty,warning)
+    active.delete(row.code)
+  }
+  check_(!active.size,warning)
+}
+function planPriceChanges_(rows,products,first,last){
+  const active=new Map(products.filter(p=>!p.archived).map(p=>[p.code,p]))
+  const seen=new Set(),changes=[]
+  let next=products.length
+  for(const r of rows){
+    if(!r.code)continue
+    check_(active.has(r.code)&&!seen.has(r.code),'第 '+r.row+' 行商品编号无效或重复，请还原 C 栏')
+    seen.add(r.code)
+  }
+  check_(seen.size===active.size,'已有商品的编号缺失，请撤销删除或恢复 C 栏。删除商品请用网站。')
+  for(const r of rows){
+    if(r.row<first||r.row>last||r.blank)continue
+    const old=active.get(r.code)
+    const prefix='第 '+r.row+' 行：'
+    check_(!r.formula,prefix+'请粘贴数值，不支持公式')
+    const name=String(r.name).trim()
+    check_(name&&name.length<=40,prefix+'商品名称需为 1–40 字')
+    const price=r.price===''?null:Number(r.price)
+    check_(price===null||/^\d{1,9}(?:\.\d{1,2})?$/.test(String(r.price)),prefix+'单价应为非负金额，最多两位小数')
+    check_((!old&&r.qty==='')||/^\d{1,9}$/.test(String(r.qty)),prefix+'库存需填非负整数，清零请输入 0')
+    const qty=Number(r.qty)
+    if(old&&old.name===name&&old.qty===qty&&(old.price??null)===price)continue
+    const p={id:old?.id||Utilities.getUuid(),code:old?.code||productNumber_(next++),name,price,qty,min:old?.min??0}
+    changes.push({p,old,row:r.row,delta:qty-(old?.qty??0),fillQty:r.qty===''})
+  }
+  return changes
+}
+function ensureRows_(sheet,last){
+  const max=sheet.getMaxRows()
+  if(last>max)sheet.insertRowsAfter(max,last-max)
+}
+function importPrices_(db,range){
+  const owner=db.getOwner().getEmail()
+  const lock=writeLock_('价钱表录入')
+  try{
+    const sh=db.getSheetByName('流水')
+    const sheet=linkedSheet_(sh,'pricesId')
+    check_(sheet&&sheet.getRange(1,4).getValue()==='当前库存','请先检查绑定的价钱表及 D 栏表头')
+    const state=read_(sh)
+    const rows=priceSnapshot_(sheet)
+    const changes=planPriceChanges_(rows,state.products,range?.getRow()??2,range?.getLastRow()??Infinity)
+    if(!changes.length)return '没有需要导入的变更。'
+    const start=sh.getLastRow()+1
+    const time=new Date()
+    const records=changes.map(({old,p,delta})=>[
+      time,"'"+owner,old?'编辑商品':'新增商品',"'"+p.code,"'"+p.name,delta,p.qty,'','','价钱表录入',
+      JSON.stringify({actor:owner,source:'价钱表',p}),p.min,'',''
+    ])
+    ensureRows_(sh,start+records.length-1)
+    check_(JSON.stringify(priceSnapshot_(sheet))===JSON.stringify(rows),'价钱表正在修改，请完成后点击「导入价钱表变更」')
+    sh.getRange(start,1,records.length,14).setValues(records)
+    SpreadsheetApp.flush()
+    // Only write generated fields; do not rewrite user input or reorder the table.
+    const additions=changes.filter(c=>!c.old)
+    for(let i=0;i<additions.length;){
+      let end=i+1
+      while(end<additions.length&&additions[end].row===additions[end-1].row+1)end++
+      const block=additions.slice(i,end)
+      const codes=sheet.getRange(block[0].row,3,block.length,1)
+      codes.setNumberFormat('@')
+      codes.setValues(block.map(c=>[c.p.code]))
+      i=end
+    }
+    const empty=additions.filter(c=>c.fillQty).map(c=>'D'+c.row)
+    if(empty.length)sheet.getRangeList(empty).setValue(0)
+    SpreadsheetApp.flush()
+    try{
+      const report=linkedSheet_(sh,'operationsId')
+      if(report){
+        const saved=sh.getRange(start,1,records.length,14).getValues()
+        writeReport_(report,start,saved.map((row,i)=>reportRow_(row,changes[i].old?.photo,changes[i].p.code)))
+        const deadline=Date.now()+5000
+        changes.forEach(({old},i)=>{
+          if(!old?.photo)return
+          check_(Date.now()<deadline,'稍后补齐照片')
+          putPhoto_(report,start+i,old.photo)
+        })
+      }
+      const native=PropertiesService.getScriptProperties().getProperty('nativePriceTable')
+      if(additions.length&&native&&typeof Sheets!=='undefined')resizePrices_(sheet,native,sheet.getLastRow())
+      SpreadsheetApp.flush()
+    }catch(err){
+      console.warn(String(err))
+      return '商品已保存，请点击「同步库存和操作记录」补齐报表。'
+    }
+    return '新增 '+additions.length+' 件商品，更新 '+(changes.length-additions.length)+' 件商品。'
+  }finally{lock.releaseLock()}
 }

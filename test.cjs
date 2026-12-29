@@ -369,3 +369,64 @@ for(const mode of ['new','partial','conflict']){
   assert(ctx.login('甲','new-test-pw'))
 }
 console.log('One-click setup, interrupted copy recovery and conflict protection passed')
+
+// Owner-enabled two-way sync, with an existing unsynced row and a batch paste.
+sheets.length=0
+for(const key of ['pricesId','settingsId','operationsId','nativePriceTable'])delete props[key]
+const inboundLedger=mockSheet('流水',[ctx.ledgerHeader_(),people.table[1]])
+ctx.arrangeSheets_(db,inboundLedger,ctx.PropertiesService.getScriptProperties())
+const list=db.getSheetByName('价钱表')
+const basicRange=list.getRange
+list.getRange=(r,c,n=1,m=1)=>({
+  ...basicRange(r,c,n,m),getSheet:()=>list,getRow:()=>r,getColumn:()=>c,getLastRow:()=>r+n-1,
+  getFormulas:()=>Array.from({length:n},()=>Array(m).fill('')),
+  setValues(values){values.forEach((row,i)=>row.forEach((v,j)=>list.table[r-1+i][c-1+j]=v))}
+})
+list.getRangeList=names=>({setValue:v=>names.forEach(a=>list.table[Number(a.slice(1))-1][3]=v)})
+const triggers=[]
+ctx.ScriptApp.getProjectTriggers=()=>triggers
+ctx.ScriptApp.newTrigger=fn=>({forSpreadsheet(){return this},onEdit(){return this},create(){
+  triggers.push({getHandlerFunction:()=>fn,getTriggerSourceId:()=>db.getId()})
+}})
+ctx.SpreadsheetApp.getUi=()=>({alert:()=>1,ButtonSet:{},Button:{YES:1}})
+db.toast=()=>{}
+const editSheet=(row,n=1,user=owner)=>ctx.priceEdited_({source:db,user,range:list.getRange(row,1,n,4)})
+list.table.push(['Pen',1.2,'',20])
+ctx.enablePriceSync_()
+ctx.enablePriceSync_()
+assert.equal(triggers.length,1)
+assert.equal(list.table[1][2],'001')
+assert.equal(inboundLedger.table.length,2)
+list.table.push(['Tea',2.55,'',12],['Coffee',0,'',''])
+assert.throws(()=>editSheet(3,2,{getEmail:()=>'not-owner@example.org'}),/所有者/)
+editSheet(3,2)
+editSheet(3,2)
+assert.equal(list.table[2][2],'002')
+assert.equal(list.table[3][2],'003')
+assert.equal(list.table[3][3],0)
+assert.equal(inboundLedger.table.length,4)
+const userToken=ctx.login('甲','new-test-pw')
+const originalProduct=ctx.stock(null,null,userToken).products[1]
+list.table[2][3]=9
+const outbound={type:'取货',pid:originalProduct.id,qty:2,note:''}
+assert.throws(()=>ctx.stock(outbound,null,userToken),/未同步/)
+editSheet(3)
+assert.equal(inboundLedger.table.at(-1)[5],-3)
+assert.equal(inboundLedger.table.at(-1)[6],9)
+assert.equal(db.getSheetByName('操作记录').table.at(-1)[7],9)
+assert.equal(ctx.stock(outbound,null,userToken).products[1].qty,7)
+assert.equal(list.table[2][3],7)
+list.table[2][0]='Green Tea'
+list.table[2][1]=5
+list.table[3][3]=-1
+assert.throws(()=>editSheet(3,2),/非负整数/)
+assert.equal(ctx.stock(null,null,userToken).products[1].name,'Tea')
+list.table[3][3]=0
+editSheet(3,2)
+const updated=ctx.stock(null,null,userToken).products[1]
+assert.equal(updated.name,'Green Tea')
+assert.equal(updated.id,originalProduct.id)
+assert.equal(updated.price,5)
+list.table[3][2]='002'
+assert.throws(()=>editSheet(4),/编号无效或重复/)
+console.log('Owner trigger, batch paste, conflicts and bidirectional updates passed')
