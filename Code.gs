@@ -529,6 +529,10 @@ function arrangeSheets_(db,sh,props){
     prices.setColumnWidth(2,140)
     prices.setColumnWidth(3,310)
     props.setProperty('pricesId',String(prices.getSheetId()))
+    if(!prices.getFilter()){
+      prices.getRange(1,1,prices.getMaxRows(),4).createFilter()
+      props.setProperty('priceFilter',String(prices.getSheetId()))
+    }
   }
   priceTable_(prices,state.products)
   if(!settings){

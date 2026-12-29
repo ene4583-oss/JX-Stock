@@ -227,6 +227,7 @@ const split=()=>ctx.arrangeSheets_(db,ledger,ctx.PropertiesService.getScriptProp
 split()
 split()
 const prices=db.getSheetByName('价钱表'),people=db.getSheetByName('人员记录')
+assert(prices.filtered)
 assert.equal(people.table.length,3)
 assert.equal(ledger.table.length,1)
 token=ctx.login('甲','new-test-pw')

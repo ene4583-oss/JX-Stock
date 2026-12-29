@@ -45,6 +45,21 @@ with sync_playwright() as w:
  login('Alice')
  p.click('dialog button[aria-label=关闭]')
  p.evaluate("s.products.push({id:'old-id-coffee',name:'Black Coffee',code:'002',qty:5,min:1});draw()")
+ p.click('#filterToggle')
+ p.click('[data-sort="-qty"]')
+ assert 'Black Coffee' in p.locator('#list .product').first.inner_text()
+ p.click('[data-status=low]')
+ assert p.locator('#list .product').count()==1 and '茶叶' in p.inner_text('#list')
+ p.click('[data-status=healthy]')
+ assert 'Black Coffee' in p.inner_text('#list')
+ p.click('[data-status=zero]')
+ assert p.locator('#list .product').count()==0
+ p.click('#clearTools')
+ assert p.locator('#list .product').count()==2
+ p.click('#filterToggle')
+ p.click('[data-sort="-price"]')
+ assert '茶叶' in p.locator('#list .product').first.inner_text()
+ assert p.evaluate('document.body.scrollWidth<=375')
  for label in ['库存总览','编辑商品','打印 QR','订单记录']:
   p.get_by_role('navigation').get_by_text(label,exact=True).click()
   search=p.locator('#productSearch')
@@ -53,6 +68,12 @@ with sync_playwright() as w:
    result=p.inner_text('#list')
    assert ('茶叶' in result)==(keyword in ('001','01','1','茶 叶','００１','')), (label,keyword,result)
    assert ('Black Coffee' in result)==(label!='订单记录' and keyword in ('002','BLACKcoffee','old-id',''))
+ p.click('#filterToggle')
+ p.click('[data-sort="qty"]')
+ assert 'PO-456' in p.locator('#list .item').first.inner_text()
+ p.click('[data-status="取货"]')
+ assert p.locator('#list .item').count()==0
+ p.click('#clearTools')
  search.fill('po-456')
  assert p.locator('#list .product').count()==1
  p.click('#nav >> text=库存总览')

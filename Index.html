@@ -78,6 +78,15 @@ body>*:not(#labels){display:none!important}
 figure{margin:0;text-align:center;break-inside:avoid;border:1px dashed #aaa;padding:4mm;overflow-wrap:anywhere}
 figure svg{display:block;width:44mm;max-width:100%;margin:auto;height:auto}
 }
+#productSearch{flex:1 1 155px;min-width:0;max-width:390px}
+#filterToggle{gap:5px}
+#filters{flex-basis:100%;padding:14px;border-radius:12px;background:white;border:1px solid #d7deea}
+#filters .row{gap:6px}
+#filters .row+.row{margin-top:12px}
+#filters button{font-size:14px;padding:6px 10px;min-height:40px}
+#filters strong{margin-right:6px}
+#filters [aria-pressed=true]{background:#ddf7ef;color:#006450;border-color:#007a62}
+#clearTools{color:#006450;background:#effbf7}
 </style>
 </head>
 <body>
@@ -106,6 +115,7 @@ const $=id=>document.getElementById(id)
 const modal=$('modal'), actor=$('actor'), target='<?= target ?>'
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';')
 const groups={
+  '筛选与排序':['筛选与排序','筛选','排序','清除筛选','最近优先','最早优先','数量少到多','数量多到少','编号升序','编号降序','库存少到多','库存多到少','价格低到高','价格高到低','名称 A–Z','名称 Z–A','零库存'],
   '登录':['登录库存系统','使用管理员或员工账号','姓名','密码','登录','正在登录…','管理员','员工','退出'],
   '库存':['加货','取货','进货','商品','商品种类','商品库存','库存不足','库存健康','显示全部','现有库存','最低','状态','操作','待到货','笔','订货记录','搜索商品名称或编号','暂无符合条件的记录','自动刷新 · 30 秒','刷新','已同步','同步失败，将自动重试','正在读取库存…'],
   '订单':['记录订单','全部订单','进货（待到货）','操作人','数量','备注 / 单号','确认保存','正在保存…','成功','到货','修改','删除','修改订单','删除订单','确认到货后才会增加库存。','确认后增加库存，订单仅保留在 Google 表格。','确认删除并撤销本单的库存变动？'],
@@ -148,7 +158,7 @@ function searchWords(value){
   }
 }
 const tabs=['库存总览','订单记录','编辑商品','打印 QR','设置']
-let s,tab=0,query='',lowOnly=false,filter='',chosen=new Set(),action,timer,busy=false
+let s,tab=0,query='',filter='',chosen=new Set(),action,timer,busy=false
 const product=id=>s.products.find(p=>p.id===id)||s.archived?.find(p=>p.id===id)
 const low=p=>p.qty<=p.min
 const btn=(label,code,cls='')=>`<button type="button" class="${cls}" onclick="${code}">${tx(label)}</button>`
@@ -161,7 +171,7 @@ function signOut(){
   s=null
   tab=0
   query=filter=''
-  lowOnly=false
+  resetTools()
   chosen.clear()
   if(modal.open)modal.close()
   for(const id of ['nav','actor','labels','content','sync','message'])$(id).replaceChildren()
@@ -246,7 +256,7 @@ async function refresh(first=false){
     toast(e.message)
   }finally{busy=false}
 }
-function go(i){tab=i;query='';lowOnly=false;filter='';draw()}
+function go(i){tab=i;query='';resetTools();filter='';draw()}
 function orderActions(o){
   return ['到货','修改订单','删除订单'].filter(k=>k!=='到货'||o.kind==='进货').map(k=>btn(k.replace('订单',''),`edit('${k}','${o.id}')`,k==='到货'?'primary':'')).join('')
 }
@@ -293,7 +303,7 @@ function draw(){
   html+='</div></div>'
   if(!tab)html+=`<div class="cards">
   <button class="card" onclick="go(0)">${tx('商品种类')}<strong>${s.products.length}</strong></button>
-  <button class="card ${n?'warn':''}" onclick="lowOnly=!lowOnly;draw()">${tx(lowOnly?'显示全部':'库存不足')}<strong>${n}</strong></button>
+  <button class="card ${n?'warn':''}" onclick="stockFilter=stockFilter==='low'?'':'low';draw()">${tx(stockFilter==='low'?'显示全部':'库存不足')}<strong>${n}</strong></button>
   ${s.me.admin?`<button class="card" onclick="go(1);filter='进货';draw()">${tx('待到货')}<strong>${pending}</strong></button>`:`<div class="card">${tx('库存健康')}<strong>${s.products.length-n}</strong></div>`}</div>`
   if(!tab&&s.me.admin)html+='<h3>'+tx('商品库存')+'</h3>'
   if(tab===4){
@@ -304,12 +314,13 @@ function draw(){
     html+='</div><br>'+btn('更改管理员密码',"edit('更改密码')")
   }else{
     html+='<br><div class="row"><input type="search" placeholder="'+tx('搜索商品名称或编号')+'" value="'+esc(query)+'" id="productSearch">'
-    if(tab===1)html+='<select onchange="filter=this.value;renderList()">'+['','进货','加货','取货'].map(k=>`<option value="${k}" ${k===filter?'selected':''}>${tx(k==='进货'?'待到货':k||'全部订单')}</option>`).join('')+'</select>'
+    html+=toolbar()
     if(tab===3)html+=btn('全选当前列表','visible().forEach(p=>chosen.add(p.id));renderList()')+btn('清空','chosen.clear();renderList()')+'<span id="count"></span>'
     html+='</div><div class="panel" id="list"></div>'
   }
   $('content').innerHTML=html
   if(tab!==4){
+    bindTools()
     $('productSearch').addEventListener('input',event=>{
       query=event.target.value
       renderList()
@@ -329,11 +340,76 @@ function matches(p,order){
   if(key.length>=4 && normalized(p.id).startsWith(key))return true
   return !!order && [order.by,order.id,order.note].some(v=>normalized(v).includes(key))
 }
-function visible(){return (tab===2&&filter==="archived"?s.archived||[]:s.products).filter(p=>matches(p)&&(!lowOnly||low(p)))}
+let sortBy='',stockFilter='',toolsOpen=false
+function resetTools(){
+  sortBy=stockFilter=''
+  if(tab===1)filter=''
+  toolsOpen=false
+}
+function toolbar(){
+  const orders=tab===1
+  const sorting=orders?
+    [['','最近优先'],['date','最早优先'],['qty','数量少到多'],['-qty','数量多到少']]:
+    [['','编号升序'],['-code','编号降序'],['qty','库存少到多'],['-qty','库存多到少'],['price','价格低到高'],['-price','价格高到低']]
+  sorting.push(['name','名称 A–Z'],['-name','名称 Z–A'])
+  const filters=orders?[['','全部订单'],['进货','待到货'],['取货','取货'],['加货','加货']]:
+    [['','显示全部'],['low','库存不足'],['healthy','库存健康'],['zero','零库存']]
+  const selected=orders?filter:stockFilter
+  const title=tx('筛选与排序')
+  const choices=(options,value,key)=>options.map(([id,label])=>
+    `<button type="button" aria-pressed="${id===value}" data-${key}="${id}">${tx(label)}</button>`).join('')
+  const active=[selected&&tx(filters.find(x=>x[0]===selected)[1]),sortBy&&tx(sorting.find(x=>x[0]===sortBy)[1])].filter(Boolean)
+  return `<button type="button" id="filterToggle" class="row ${active.length?'primary':''}" aria-label="${title}" aria-expanded="${toolsOpen}" aria-controls="filters">
+    <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h18l-7 8v6l-4 2v-8z"/></svg>${tx('筛选')}</button>
+    ${active.length?`<button id="clearTools" type="button" aria-label="${tx('清除筛选')}">${active.join(' · ')} ×</button>`:''}
+    <section id="filters" ${toolsOpen?'':'hidden'}>
+      <div class="row"><strong>${tx('筛选')}</strong>${choices(filters,selected,'status')}</div>
+      <div class="row"><strong>${tx('排序')}</strong>${choices(sorting,sortBy,'sort')}</div>
+    </section>`
+}
+function bindTools(){
+  $('filterToggle').onclick=()=>{
+    toolsOpen=!toolsOpen
+    $('filters').hidden=!toolsOpen
+    $('filterToggle').setAttribute('aria-expanded',String(toolsOpen))
+  }
+  if($('clearTools'))$('clearTools').onclick=()=>{resetTools();draw()}
+  $('filters').onclick=e=>{
+    const button=e.target.closest('button')
+    if(!button)return
+    const {status,sort}=button.dataset
+    if(sort!==undefined)sortBy=sort
+    if(status!==undefined){
+      if(tab===1)filter=status
+      else stockFilter=status
+    }
+    draw()
+    document.querySelector(sort!==undefined?'[data-sort][aria-pressed=true]':'[data-status][aria-pressed=true]')?.focus({preventScroll:true})
+  }
+}
+const collator=new Intl.Collator('zh-Hans',{numeric:true,sensitivity:'base'})
+function sorted(items,orders=false){
+  const key=sortBy.replace(/^-/,'')||(orders?'date':'code')
+  const direction=sortBy.startsWith('-')||(orders&&!sortBy)?-1:1
+  const value=x=>key==='name'&&orders?product(x.pid).name:x[key]
+  return items.slice().sort((a,b)=>{
+    const x=value(a),y=value(b)
+    if(x==null||y==null)return Number(x==null)-Number(y==null)
+    if(key==='name')return direction*collator.compare(x,y)
+    if(key==='date')return direction*x.localeCompare(y)
+    return direction*(Number(x)-Number(y))
+  })
+}
+function visible(){
+  const products=tab===2&&filter==='archived'?s.archived||[]:s.products
+  return sorted(products.filter(p=>matches(p)&&(
+    !stockFilter || (stockFilter==='low'?low(p):stockFilter==='healthy'?!low(p):p.qty===0)
+  )))
+}
 function renderList(){
   let rows=''
   if(tab===1){
-    for(const o of s.orders){
+    for(const o of sorted(s.orders,true)){
       const p=product(o.pid)
       if(!matches(p,o)||(filter&&o.kind!==filter))continue
       rows+=orderRow(o)
@@ -465,7 +541,7 @@ $('form').onsubmit=async e=>{
 }
 modal.onclose=()=>$('fields').replaceChildren()
 function printQR(id){
-  const products=s.products.filter(p=>id?p.id===id:chosen.has(p.id))
+  const products=sorted(s.products.filter(p=>id?p.id===id:chosen.has(p.id)))
   if(!products.length)return toast('请选择商品')
   if(!s.url||!s.url.endsWith('/exec'))return toast('请从正式部署的网址打印')
   $('labels').innerHTML=products.map(p=>{
