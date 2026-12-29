@@ -4,7 +4,9 @@ html=html.replace('<body>', '''<body><script>
 const google={script:{run:{
  withSuccessHandler(fn){this.ok=fn;return this},withFailureHandler(fn){return this},
  login(name){this.ok(name)},logout(){},
- stock(a,rev,t){window.last=a;if(a?.type==='编辑公司资料')window.companyData={name:a.name,logo:a.logo};this.ok({brand:window.companyData,me:{name:t,admin:t==='Alice'},staff:[{id:'a',name:'Alice'},{id:'b',name:'Bob'}],products:[{id:'abc',code:'001',name:'茶叶',photo:'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==',price:12.5,qty:2,min:2}],words:a?.words,tabs:a?.tabs,orders:t==='Alice'?[{id:'purchase',pid:'abc',date:'2026-01-01',kind:'进货',by:'Bob',qty:12,note:'PO-123'},{id:'second',pid:'abc',date:'2026-01-02',kind:'进货',by:'Alice',qty:3,note:'PO-456'}]:[],url:'https://example.org/exec'})}
+ stock(a,rev,t){
+ if(rev==='history')return this.ok(Array.from({length:23},(_,i)=>({time:Date.now()-i*86400000,id:i===22?'other':'abc',name:'茶叶',code:'001',by:i?'Bob':'Alice',type:i?'取货':'进货',delta:i?-1:0,amount:1,balance:9})))
+ window.last=a;if(a?.type==='编辑公司资料')window.companyData={name:a.name,logo:a.logo};this.ok({brand:window.companyData,me:{name:t,admin:t==='Alice'},staff:[{id:'a',name:'Alice'},{id:'b',name:'Bob'}],products:[{id:'abc',code:'001',name:'茶叶',photo:'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==',price:12.5,qty:2,min:2}],words:a?.words,tabs:a?.tabs,orders:t==='Alice'?[{id:'purchase',pid:'abc',date:'2026-01-01',kind:'进货',by:'Bob',qty:12,note:'PO-123'},{id:'second',pid:'abc',date:'2026-01-02',kind:'进货',by:'Alice',qty:3,note:'PO-456'}]:[],url:'https://example.org/exec'})}
 }}}
 window.print=()=>window.printed=true
 </script>''')
@@ -55,6 +57,23 @@ with sync_playwright() as w:
  assert p.locator('#login').is_visible()
  login('Alice')
  p.click('dialog button[aria-label=关闭]')
+ p.get_by_text('历史记录',exact=True).click()
+ p.wait_for_selector('#logList')
+ assert p.locator('.logEntry').count()==20
+ assert p.evaluate('document.body.scrollWidth<=375')
+ p.get_by_text('下一页',exact=True).click()
+ assert p.locator('.logEntry').count()==2
+ p.select_option('#logSize','50')
+ assert p.locator('.logEntry').count()==22
+ p.select_option('#logDate','今天')
+ assert p.locator('.logEntry').count()==1
+ p.select_option('#logBy','Bob')
+ assert p.locator('.logEntry').count()==0
+ p.select_option('#logDate','昨天')
+ assert p.locator('.logEntry').count()==1
+ p.click('#logList .photoOpen')
+ p.click('#photoView button')
+ p.click('#nav >> text=库存总览')
  p.evaluate("s.products.push({id:'old-id-coffee',name:'Black Coffee',code:'002',qty:5,min:1});draw()")
  p.click('#filterToggle')
  p.click('[data-sort="-qty"]')

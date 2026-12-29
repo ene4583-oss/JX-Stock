@@ -177,10 +177,10 @@ function change_(sh,s,a) {
     check_(JSON.stringify(data.words).length<40000,'文字设置过长')
     p=null
   }else if(type==='界面设置'){
-    check_(Array.isArray(a.tabs)&&a.tabs.length===5,'标签数量错误')
+    check_(Array.isArray(a.tabs)&&[5,6].includes(a.tabs.length),'标签数量错误')
     const used=new Set(), names=new Set()
     data.tabs=a.tabs.map(({id,name,hidden})=>{
-      check_([0,1,2,3,4].includes(id)&&!used.has(id),'标签编号无效')
+      check_(id<a.tabs.length&&[0,1,2,3,4,5].includes(id)&&!used.has(id),'标签编号无效')
       name=label_(name)
       check_(name.length<=20&&!names.has(name),'标签名称不能重复或超过 20 字')
       check_(typeof hidden==='boolean'&&(!hidden||(id!==0&&id!==4)),'库存总览和设置必须保留')
@@ -351,6 +351,10 @@ function stock(a,knownRev,token){
     const me=s.staff.find(x=>x.id===session.id)
     check_(me,'请重新登录')
     const admin=me===s.staff[0] && session.key==='hash'
+    if(!a&&knownRev==='history'){
+      check_(admin,'仅管理员可操作')
+      return operationHistory_(sh)
+    }
     if(a){
       check_(admin || ['加货','取货','进货'].includes(a.type),'仅管理员可操作')
       if(['新增商品','编辑商品','删除商品','恢复商品','取货','进货','加货','到货','删除订单','修改订单'].includes(a.type)){
@@ -1014,4 +1018,24 @@ function resetProductID(){
     SpreadsheetApp.flush()
   }finally{lock.releaseLock()}
   ui.alert('已编号 '+count+' 件商品。仅更新价钱表 C 栏，网站未同步。')
+}
+
+
+// Return only inventory fields. Never send raw event JSON or personnel settings.
+function operationHistory_(sh){
+  const result=[]
+  const last=sh.getLastRow()
+  for(let start=2;start<=last;start+=500){
+    const rows=sh.getRange(start,1,Math.min(500,last-start+1),11).getValues()
+    for(const [time,by,type,code,name,delta,balance,order,amount,note,raw] of rows){
+      if(!raw)continue
+      const event=JSON.parse(raw)
+      if(!event.p?.id)continue
+      const text=v=>String(v??'').replace(/^'/,'')
+      result.push({time:new Date(time).getTime(),by:text(by),type,code:text(code),name:text(name),
+        id:event.p.id,delta,balance,amount:amount===''?Math.abs(delta):amount,
+        note:text(note),kind:event.o?.kind||''})
+    }
+  }
+  return result.reverse().sort((a,b)=>b.time-a.time)
 }
