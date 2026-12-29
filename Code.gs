@@ -17,6 +17,7 @@ function onOpen() {
     .addItem('重置管理员密码', 'resetAdminPassword_')
     .addItem('修复空流水表', 'repairEmptyLedger_')
     .addItem('分离记录并同步价钱表','splitSheets_')
+    .addItem('统一单价 (RM) 格式','formatUnitPrices')
     .addItem('同步库存和操作记录','syncReports_')
     .addItem('以当前价钱表为准并开启自动同步','startJXSync')
     .addItem('仅重排 C 栏编号（从 001 开始）','resetProductID')
@@ -476,7 +477,26 @@ function events_(sh){
   const count=sh.getLastRow()-1
   return count>0?sh.getRange(2,11,count,1).getValues():[]
 }
+function unitPriceFormat_(sheet){
+  const count=sheet.getLastRow()-1
+  if(count<1)return null
+  const index=sheet.getRange(2,2,count,1).getValues()
+    .findIndex(([price])=>typeof price==='number'&&Number.isFinite(price))
+  return index<0?null:sheet.getRange(index+2,2).getNumberFormat()
+}
+function formatUnitPrices() {
+  const db=SpreadsheetApp.getActiveSpreadsheet()
+  priceOwner_(db)
+  const sheet=db.getSheetByName('价钱表')
+  check_(sheet,'找不到价钱表')
+  const format=unitPriceFormat_(sheet)
+  check_(format,'请先在单价 (RM) 栏填写一笔数字价格，并设置好显示格式')
+  sheet.getRange(2,2,sheet.getMaxRows()-1,1).setNumberFormat(format)
+  db.toast('已按第一笔数字价格统一 B 栏格式，金额保持不变','JX Stock',6)
+}
 function priceTable_(sheet,products){
+  const format=unitPriceFormat_(sheet)||'"RM" #,##0.00'
+
   const values=products.filter(listedPrice_).sort((a,b)=>Number(a.code)-Number(b.code)).map(p=>[
     "'"+p.name,p.price??'',p.code,p.qty
   ])
@@ -490,7 +510,7 @@ function priceTable_(sheet,products){
   if(values.length){
     sheet.getRange(2,3,values.length,1).setNumberFormat('@')
     sheet.getRange(2,1,values.length,4).setValues(values)
-    sheet.getRange(2,2,values.length,1).setNumberFormat('"RM" #,##0.00')
+    sheet.getRange(2,2,sheet.getMaxRows()-1,1).setNumberFormat(format)
   }
   if(old>values.length+1)sheet.getRange(values.length+2,1,old-values.length-1,4).clearContent()
   const tableId=PropertiesService.getScriptProperties().getProperty('nativePriceTable')
@@ -945,6 +965,10 @@ function importPrices_(db,range,renumber=false,resume=false){
     SpreadsheetApp.flush()
     if(resume)PropertiesService.getScriptProperties().deleteProperty("sheetOnlyCodes")
     try{
+      if(fields.length){
+        const format=unitPriceFormat_(sheet)
+        if(format)sheet.getRange(2,2,sheet.getMaxRows()-1,1).setNumberFormat(format)
+      }
       const report=linkedSheet_(sh,'operationsId')
       if(report){
         const saved=sh.getRange(start,1,records.length,14).getValues()

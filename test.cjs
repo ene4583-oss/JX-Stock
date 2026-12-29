@@ -211,7 +211,7 @@ function mockSheet(name,table=[]){
         getValues:()=>table.slice(r-1,r-1+n).map(row=>row.slice(c-1,c-1+m)),
         getValue:()=>table[r-1][c-1],setValue:v=>table[r-1][c-1]=v,
         setValues(values){values.forEach((row,i)=>table[r-1+i]=row)},
-        clearContent(){table.splice(r-1,n)},setNumberFormat(){},
+        clearContent(){table.splice(r-1,n)},getNumberFormat(){return "0.00"},setNumberFormat(){},
         copyTo(dest){dest.setValues(this.getValues())}
       }
     }
@@ -497,3 +497,19 @@ const webItem=liveProducts().find(p=>p.code==='005')
 ctx.stock({type:'编辑商品',pid:webItem.id,name:longName,password:'new-test-pw',rev:ctx.stock(null,null,userToken).rev,qty:6,min:1},null,userToken)
 assert.equal(liveProducts().find(p=>p.id===webItem.id).name,longName)
 console.log('Long product names and row 60 diagnostics passed')
+const priceRange=list.getRange
+const writes=[]
+list.getRange=(r,c,n=1,m=1)=>({
+  ...priceRange(r,c,n,m),
+  getNumberFormat:()=>r===3&&c===2?'0.000':'General',
+  setNumberFormat:format=>writes.push([r,c,n,m,format])
+})
+list.table[1][1]=''
+list.table[2][1]=0
+const priorValues=JSON.stringify(list.table)
+ctx.formatUnitPrices()
+assert.deepEqual(writes,[[2,2,999,1,'0.000']])
+assert.equal(JSON.stringify(list.table),priorValues)
+ctx.priceTable_(list,liveProducts())
+assert.deepEqual(writes.at(-1),[2,2,999,1,'0.000'])
+console.log('Unit price format copied without changing values and retained on rebuild')
