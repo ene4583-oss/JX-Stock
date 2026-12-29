@@ -4,7 +4,7 @@ html=html.replace('<body>', '''<body><script>
 const google={script:{run:{
  withSuccessHandler(fn){this.ok=fn;return this},withFailureHandler(fn){return this},
  login(name){this.ok(name)},logout(){},
- stock(a,rev,t){window.last=a;if(a?.type==='编辑公司资料')window.companyData={name:a.name,logo:a.logo};this.ok({brand:window.companyData,me:{name:t,admin:t==='Alice'},staff:[{id:'a',name:'Alice'},{id:'b',name:'Bob'}],products:[{id:'abc',code:'001',name:'茶叶',price:12.5,qty:2,min:2}],words:a?.words,tabs:a?.tabs,orders:t==='Alice'?[{id:'purchase',pid:'abc',date:'2026-01-01',kind:'进货',by:'Bob',qty:12,note:'PO-123'},{id:'second',pid:'abc',date:'2026-01-02',kind:'进货',by:'Alice',qty:3,note:'PO-456'}]:[],url:'https://example.org/exec'})}
+ stock(a,rev,t){window.last=a;if(a?.type==='编辑公司资料')window.companyData={name:a.name,logo:a.logo};this.ok({brand:window.companyData,me:{name:t,admin:t==='Alice'},staff:[{id:'a',name:'Alice'},{id:'b',name:'Bob'}],products:[{id:'abc',code:'001',name:'茶叶',photo:'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==',price:12.5,qty:2,min:2}],words:a?.words,tabs:a?.tabs,orders:t==='Alice'?[{id:'purchase',pid:'abc',date:'2026-01-01',kind:'进货',by:'Bob',qty:12,note:'PO-123'},{id:'second',pid:'abc',date:'2026-01-02',kind:'进货',by:'Alice',qty:3,note:'PO-456'}]:[],url:'https://example.org/exec'})}
 }}}
 window.print=()=>window.printed=true
 </script>''')
@@ -24,6 +24,12 @@ with sync_playwright() as w:
  assert p.locator('#nav button').count()==1 and '待到货' not in p.inner_text('#content')
  assert p.locator('dialog').is_visible()
  assert 'RM 12.50' in p.inner_text('dialog')
+ p.click('#modal .photoOpen')
+ assert p.inner_text('#photoTitle')=='茶叶'
+ assert p.locator('#photoView img').bounding_box()['width']>300
+ p.click('#photoView button')
+ p.wait_for_selector('#photoView',state='detached')
+ assert p.evaluate('modal.open')
  p.clock.fast_forward(30000)
  assert p.evaluate('modal.open && !document.querySelector("select[name=actor]")')
 
@@ -32,6 +38,11 @@ with sync_playwright() as w:
  p.wait_for_selector('dialog',state='hidden')
  assert p.evaluate('last.qty===2 && last.pid==="abc" && last.type==="取货"')
  assert p.locator('.low').count()==1
+ p.set_viewport_size({'width':1280,'height':800})
+ p.click('#content .photoOpen')
+ p.keyboard.press('Escape')
+ p.wait_for_selector('#photoView',state='detached')
+ p.set_viewport_size({'width':375,'height':812})
  assert p.evaluate('document.body.scrollWidth')<=375
  p.evaluate("window.calls=0;window.old=rpc;rpc=async()=>{calls++;const d=await old(null);d.products[0].qty=9;return d};void 0")
  p.clock.fast_forward(30000)
