@@ -232,7 +232,8 @@ function change_(sh,s,a) {
     if(type==='新增商品') p={id:Utilities.getUuid(),code:productNumber_(nextIndex_(s.products)),qty:0}
     check_(p,'找不到商品')
     delta=number_(a.qty,0)-p.qty
-    p.name=label_(a.name)
+    check_(typeof a.name==='string'&&a.name.trim(),'商品名称不能为空')
+    p.name=a.name.trim()
     p.min=number_(a.min,0)
     data.p={name:p.name,min:p.min}
     if(a.price!==undefined){
@@ -855,7 +856,7 @@ function planPriceChanges_(rows,products,first,last,renumber=false,orders=[]){
     const prefix='第 '+r.row+' 行：'
     check_(!r.formula,prefix+'请粘贴数值，不支持公式')
     const name=String(r.name).trim()
-    check_(name&&name.length<=40,prefix+'商品名称需为 1–40 字')
+    check_(name,prefix+'A 栏缺少商品名称，请补上名称或清空该行 A 至 D 栏')
     if(renumber){
       const matches=names.get(key(name))||[]
       if(current){

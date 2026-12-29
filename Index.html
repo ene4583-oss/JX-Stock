@@ -465,7 +465,7 @@ function edit(type,id=''){
     h+='<p class="danger">'+tx('确认删除员工')+' '+esc(s.staff.find(x=>x.id===id).name)+tx('？账号将停用，保留历史记录。')+'</p>'
   }else if(type==='人员设置'||type.endsWith('商品')){
     const name=p?.name||s.staff.find(x=>x.id===id)?.name
-    h+='<label>'+tx('名称')+'<input name="name" required maxlength="40" value="'+esc(name)+'"></label>'
+    h+='<label>'+tx('名称')+'<input name="name" required '+(type==='人员设置'?'maxlength="40" ':'')+'value="'+esc(name)+'"></label>'
     if(type==='人员设置'){
       const optional=id&&s.staff.find(x=>x.id===id).enabled
       h+='<label>'+tx('员工密码')+(optional?tx('（留空保持原密码）'):'')+'<input type="password" name="next" autocomplete="new-password" '+(optional?'':'required')+'></label>'
