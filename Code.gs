@@ -370,8 +370,9 @@ function stock(a,knownRev,token){
             const row=sh.getLastRow()
             const record=sh.getRange(row,1,1,11).getValues()[0]
             const photo=s.products.find(p=>p.id===changed.id)?.photo
-            writeReport_(report,row,[reportRow_(record,photo,changed.code)])
-            if(photo)putPhoto_(report,row,photo)
+            const dest=report.getLastRow()+1
+            writeReport_(report,dest,[reportRow_(record,photo,changed.code)],row)
+            if(photo)putPhoto_(report,dest,photo)
           }
           SpreadsheetApp.flush()
         }catch(err){
@@ -603,7 +604,7 @@ function arrangeSheets_(db,sh,props){
   SpreadsheetApp.flush()
 }
 
-// The report mirrors ledger row numbers, so interrupted imports can resume.
+// Only a newly created report needs a full historical backfill.
 function operationSheet_(sh){
   const existing=linkedSheet_(sh,'operationsId')
   if(existing)return existing
@@ -615,7 +616,7 @@ function operationSheet_(sh){
   report.setFrozenRows(1)
   report.getRange(1,1,1,11).setBackground('#16233b').setFontColor('#ffffff').setFontWeight('bold')
   ;[165,105,140,210,86,96,96,110,200,280,280].forEach((w,i)=>report.setColumnWidth(i+1,w))
-  PropertiesService.getScriptProperties().setProperty('operationsId',String(report.getSheetId()))
+  PropertiesService.getScriptProperties().setProperties({operationsId:String(report.getSheetId()),reportThrough:'1',reportGaps:'[]'})
   return report
 }
 
@@ -641,14 +642,29 @@ function putPhoto_(sheet,row,photo){
   image.setHeight(Math.max(1,Math.round(height*scale)))
 }
 
-function writeReport_(report,start,rows){
+// Column L ties a movable report row to the append-only ledger.
+function writeReport_(report,start,rows,source){
+  if(report.getLastColumn()<12){
+    report.getRange(1,12).setValue('JX event')
+    report.hideColumns(12)
+  }
+  const keyed=report.getRange(1,12).getValue()==='JX event'
+  if(keyed)rows=rows.map((row,i)=>[...row.slice(0,11),row[11]??source+i])
+
   const last=start+rows.length-1
   if(last>report.getMaxRows())report.insertRowsAfter(report.getMaxRows(),last-report.getMaxRows())
   report.getRange(start,11,rows.length,1).setNumberFormat('@')
-  report.getRange(start,1,rows.length,11).setValues(rows)
+  report.getRange(start,1,rows.length,keyed?12:11).setValues(keyed?rows:rows.map(r=>r.slice(0,11)))
   report.getRange(start,1,rows.length,1).setNumberFormat('yyyy-mm-dd hh:mm:ss')
-  report.setRowHeights(start,rows.length,64)
   SpreadsheetApp.flush()
+  const props=PropertiesService.getScriptProperties()
+  const through=Number(props.getProperty('reportThrough')||source-1)
+  if(source>through){
+    const gaps=JSON.parse(props.getProperty('reportGaps')||'[]')
+    if(source>through+1)gaps.push([through+1,source-1])
+    props.setProperties({reportThrough:String(source+rows.length-1),reportGaps:JSON.stringify(gaps)})
+  }
+  report.setRowHeights(start,rows.length,64)
 }
 
 // Run from the spreadsheet menu. Only the text snapshot holds the stock lock.
@@ -679,14 +695,25 @@ function syncReports_(){
       const codes=new Map(state.products.map(p=>[p.id,p.code]))
       const images=new Map()
       if(count){
-        const rows=sh.getRange(2,1,count,11).getValues().map((row,i)=>{
+        const ledger=sh.getRange(2,1,count,11).getValues()
+        const visible=reportPositions_(report,ledger)
+        const through=Number(props.getProperty('reportThrough')||count+1)
+        const gaps=JSON.parse(props.getProperty('reportGaps')||'[]')
+        const extra=[]
+        const dest=report.getLastRow()+1
+        ledger.forEach((row,i)=>{
           const p=JSON.parse(row[10]||'{}').p
           if(p?.photo!==undefined)images.set(p.id,p.photo)
           const photo=images.get(p?.id)
-          if(photo)photos.push({row:i+2,photo})
-          return reportRow_(row,photo,codes.get(p?.id))
+          let position=visible.get(i+2)
+          if(!position&&(i+2>through||gaps.some(([from,to])=>i+2>=from&&i+2<=to))){
+            position=dest+extra.length
+            extra.push([...reportRow_(row,photo,codes.get(p?.id)),i+2])
+          }
+          if(position&&photo)photos.push({row:position,photo})
         })
-        writeReport_(report,2,rows)
+        if(extra.length)writeReport_(report,dest,extra,through+1)
+        props.setProperties({reportThrough:String(count+1),reportGaps:'[]'})
       }
       SpreadsheetApp.flush()
     }finally{lock.releaseLock()}
@@ -976,12 +1003,13 @@ function importPrices_(db,range,renumber=false,resume=false){
       const report=linkedSheet_(sh,'operationsId')
       if(report){
         const saved=sh.getRange(start,1,records.length,14).getValues()
-        writeReport_(report,start,saved.map((row,i)=>reportRow_(row,changes[i].old?.photo,changes[i].p.code)))
+        const dest=report.getLastRow()+1
+        writeReport_(report,dest,saved.map((row,i)=>reportRow_(row,changes[i].old?.photo,changes[i].p.code)),start)
         const deadline=Date.now()+5000
         changes.forEach(({old},i)=>{
           if(!old?.photo)return
           check_(Date.now()<deadline,'稍后补齐照片')
-          putPhoto_(report,start+i,old.photo)
+          putPhoto_(report,dest+i,old.photo)
         })
       }
       const native=PropertiesService.getScriptProperties().getProperty('nativePriceTable')
@@ -1021,13 +1049,46 @@ function resetProductID(){
 }
 
 
+// Older reports have no event column. Match their snapshots once per occurrence,
+// ignoring photos and product codes that may have been renumbered.
+function reportPositions_(report,ledger){
+  const positions=new Map(),legacy=new Map()
+  const count=report.getLastRow()-1
+  if(count<1)return positions
+  const keyed=report.getRange(1,12).getValue()==='JX event'
+  const key=r=>JSON.stringify([Math.round(new Date(r[0]).getTime()/1000),
+    ...[1,2,3,5,6,7,8,9].map(i=>String(r[i]??'').replace(/^'+/,''))])
+  report.getRange(2,1,count,keyed?12:11).getValues().forEach((row,i)=>{
+    if(!row[0]||!row[2])return
+    if(keyed&&row[11])positions.set(Number(row[11]),i+2)
+    else{
+      const k=key(row)
+      if(!legacy.has(k))legacy.set(k,[])
+      legacy.get(k).push(i+2)
+    }
+  })
+  if(legacy.size)ledger.forEach((row,i)=>{
+    if(positions.has(i+2)||!row[10])return
+    const matches=legacy.get(key(reportRow_(row)))
+    if(matches?.length)positions.set(i+2,matches.shift())
+  })
+  return positions
+}
+
 // Return only inventory fields. Never send raw event JSON or personnel settings.
 function operationHistory_(sh){
   const result=[]
-  const last=sh.getLastRow()
-  for(let start=2;start<=last;start+=500){
-    const rows=sh.getRange(start,1,Math.min(500,last-start+1),11).getValues()
-    for(const [time,by,type,code,name,delta,balance,order,amount,note,raw] of rows){
+  const count=sh.getLastRow()-1
+  if(count<1)return []
+  const report=linkedSheet_(sh,'operationsId')
+  const rows=[]
+  for(let offset=0;offset<count;offset+=500){
+    rows.push(...sh.getRange(offset+2,1,Math.min(500,count-offset),11).getValues())
+  }
+  const visible=report&&reportPositions_(report,rows)
+  for(const [i,row] of rows.entries()){
+      if(visible&&!visible.has(i+2))continue
+      const [time,by,type,code,name,delta,balance,order,amount,note,raw]=row
       if(!raw)continue
       const event=JSON.parse(raw)
       if(!event.p?.id)continue
@@ -1035,7 +1096,6 @@ function operationHistory_(sh){
       result.push({time:new Date(time).getTime(),by:text(by),type,code:text(code),name:text(name),
         id:event.p.id,delta,balance,amount:amount===''?Math.abs(delta):amount,
         note:text(note),kind:event.o?.kind||''})
-    }
   }
   return result.reverse().sort((a,b)=>b.time-a.time)
 }

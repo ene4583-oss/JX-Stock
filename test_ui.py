@@ -5,7 +5,7 @@ const google={script:{run:{
  withSuccessHandler(fn){this.ok=fn;return this},withFailureHandler(fn){return this},
  login(name){this.ok(name)},logout(){},
  stock(a,rev,t){
- if(rev==='history')return this.ok(Array.from({length:23},(_,i)=>({time:Date.now()-i*86400000,id:i===22?'other':'abc',name:'茶叶',code:'001',by:i?'Bob':'Alice',type:i?'取货':'进货',delta:i?-1:0,amount:1,balance:9})))
+ if(rev==='history')return this.ok(Array.from({length:window.logLength??23},(_,i)=>({time:Date.now()-i*86400000,id:i===22?'other':'abc',name:'茶叶',code:'001',by:i?'Bob':'Alice',type:i?'取货':'进货',delta:i?-1:0,amount:1,balance:9})))
  window.last=a;if(a?.type==='编辑公司资料')window.companyData={name:a.name,logo:a.logo};this.ok({brand:window.companyData,me:{name:t,admin:t==='Alice'},staff:[{id:'a',name:'Alice'},{id:'b',name:'Bob'}],products:[{id:'abc',code:'001',name:'茶叶',photo:'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==',price:12.5,qty:2,min:2}],words:a?.words,tabs:a?.tabs,orders:t==='Alice'?[{id:'purchase',pid:'abc',date:'2026-01-01',kind:'进货',by:'Bob',qty:12,note:'PO-123'},{id:'second',pid:'abc',date:'2026-01-02',kind:'进货',by:'Alice',qty:3,note:'PO-456'}]:[],url:'https://example.org/exec'})}
 }}}
 window.print=()=>window.printed=true
@@ -65,6 +65,10 @@ with sync_playwright() as w:
  assert p.locator('.logEntry').count()==2
  p.select_option('#logSize','50')
  assert p.locator('.logEntry').count()==22
+ p.evaluate('window.logLength=21')
+ p.check('#auto')
+ p.clock.fast_forward(30000)
+ assert p.locator('.logEntry').count()==21
  p.select_option('#logDate','今天')
  assert p.locator('.logEntry').count()==1
  p.select_option('#logBy','Bob')

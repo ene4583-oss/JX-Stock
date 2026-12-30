@@ -457,7 +457,18 @@ async function poll(){
       const focus=document.activeElement
       if(focus.matches('input[type=search],select'))return
       update(data)
-    }else synced()
+    }else{
+      // Sheet row deletions do not change the inventory revision.
+      const audit=$('audit')
+      if(tab===5&&audit&&window.filterLog){
+        const rows=await rpc(null,'history')
+        if(audit.isConnected&&canPoll()&&Array.isArray(rows)){
+          logRows=rows
+          filterLog()
+        }
+      }
+      synced()
+    }
   }catch(e){
     if(s===previous)$('sync').textContent=tr('同步失败，将自动重试')
   }finally{polling=false}
@@ -566,7 +577,7 @@ function draw(){
     renderList()
   }
 }
-let logInputs={},logRows=null,logProduct='',logPage=0,logSize=20,logRevision
+let logInputs={},logRows=null,logProduct='',logPage=0,logSize=20
 function openLog(id){
   go(5,id)
 }
@@ -575,14 +586,13 @@ async function drawLog(heading){
   content.innerHTML=heading+'<section class="panel" id="audit"></section>'
   const root=$('audit')
   root.textContent=tr('请稍候')
-  if(!logRows||logRevision!==s.rev){
-    const revision=s.rev
+  window.filterLog=null
+  {
     try{
       const rows=await rpc(null,'history')
       if(!root.isConnected)return
       if(!Array.isArray(rows))throw Error('Update Code.gs and deploy a new version.')
       logRows=rows
-      logRevision=revision
     }catch(e){root.textContent=message(e.message);return}
   }
   const select=(id,title,options)=>'<label>'+tx(title)+'<select id="'+id+'">'+options.map(([v,t])=>'<option value="'+esc(v)+'">'+esc(t)+'</option>').join('')+'</select></label>'
