@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh">
+<html lang="en">
 <head>
 <base target="_top">
 <meta charset="utf-8">
@@ -102,26 +102,26 @@ button.photoOpen{padding:0;border:none;cursor:zoom-in;overflow:hidden}
 .logEntry>*{min-width:0}
 .logPager{justify-content:center;padding:12px}
 @media(max-width:760px){.logFilters,.logEntry{grid-template-columns:repeat(2,minmax(0,1fr));font-size:14px}.logEntry .product{min-width:0}}
-</style>
+#message{pointer-events:none}</style>
 </head>
 <body>
 <header><div class="wrap">
 <div class="row between"><span class="logo" id="company"></span><div id="actor"></div></div>
 <nav id="nav"></nav></div></header>
 <form id="login" class="panel" style="width:min(92%,400px);margin:8vh auto;padding:26px">
-<h1><span data-word="登录库存系统">登录库存系统</span></h1><p class="muted"><span data-word="使用管理员或员工账号">使用管理员或员工账号</span></p>
-<label><span data-word="姓名">姓名</span><input name="username" required autocomplete="username"></label>
-<label><span data-word="密码">密码</span><input name="password" type="password" required autocomplete="current-password"></label>
+<h1><span data-word="登录库存系统">Sign in to inventory</span></h1><p class="muted"><span data-word="使用管理员或员工账号">Use your admin or staff account</span></p>
+<label><span data-word="姓名">Name</span><input name="username" required autocomplete="username"></label>
+<label><span data-word="密码">Password</span><input name="password" type="password" required autocomplete="current-password"></label>
 <p class="danger" role="alert" id="loginError"></p>
-<button id="enter" class="primary" style="width:100%;margin-top:14px"><span data-word="登录">登录</span></button></form>
+<button id="enter" class="primary" style="width:100%;margin-top:14px"><span data-word="登录">Sign in</span></button></form>
 <main class="wrap" hidden id="app">
 <div class="row between" style="margin-bottom:14px">
-<label class="row" style="margin:0"><input style="width:18px;margin:0" id="auto" type="checkbox" checked onchange="if(this.checked)poll()"><span data-word="自动刷新 · 30 秒">自动刷新 · 30 秒</span></label>
-<small id="sync"></small></div><div id="content"><span data-word="正在读取库存…">正在读取库存…</span></div></main>
+<label class="row" style="margin:0"><input style="width:18px;margin:0" id="auto" type="checkbox" checked onchange="if(this.checked)poll()"><span data-word="自动刷新 · 30 秒">Auto-refresh · 30 sec</span></label>
+<small id="sync"></small></div><div id="content"><span data-word="正在读取库存…">Loading inventory…</span></div></main>
 <dialog id="modal"><form id="form">
-<div class="row between"><h2 id="title"></h2><button type="button" onclick="modal.close()" aria-label="关闭">×</button></div>
+<div class="row between"><h2 id="title"></h2><button type="button" onclick="modal.close()" aria-label="Close">×</button></div>
 <div id="fields"></div><p class="danger" id="error" role="alert"></p>
-<button class="primary" style="width:100%" id="save"><span data-word="确认保存">确认保存</span></button>
+<button class="primary" style="width:100%" id="save"><span data-word="确认保存">Save</span></button>
 </form></dialog>
 <div id="message" role="status"></div><div id="labels"></div>
 <?!= HtmlService.createHtmlOutputFromFile('QR').getContent() ?>
@@ -140,11 +140,210 @@ const groups={
   '提示':['姓名需为 1–40 个字符','名称需为 1–40 个字符','仅管理员可操作','无效操作','仅进货单可确认到货','只能管理现有员工','标签名称不能重复或超过 20 字','登录已结束','二维码对应的商品不存在','请稍候','请先新增商品','请换一张较小的照片','密码已修改，请重新登录','请选择商品','请从正式部署的网址打印','姓名或密码错误，未设置密码请联系管理员','登录失败次数过多，请五分钟后再试','请重新登录','数量超出范围或库存不足','备注最多 200 字','找不到商品','订单已变更或关闭，请刷新','管理员密码错误','数据已更新，请刷新后重试','姓名已存在','新密码不能为空','请设置员工密码','照片格式或大小错误','密码错误过多，稍后再试']
 }
 let words=new Map(JSON.parse(decodeURIComponent('<?= loginWords ?>')))
-const tr=key=>words.get(key)||key
+const english=new Map([
+  ["找不到流水表，请检查表格版本历史", "Ledger missing. Check spreadsheet version history."],
+  ["流水表没有记录。曾有库存请先恢复版本历史；全新空表请用 JX Stock → 修复空流水表。", "Empty ledger. Restore existing inventory from version history. Use Repair empty ledger only for a new sheet."],
+  ["流水表 K 列数据损坏，请检查版本历史", "Invalid ledger data in column K. Check version history."],
+  ["缺少管理员记录，请检查流水表 K 列和版本历史", "Admin record missing. Check ledger column K and version history."],
+  ["请选择操作人员", "Select a staff member."],
+  ["文字设置格式错误", "Invalid label settings."],
+  ["每项文字最多 150 字", "Use up to 150 characters per label."],
+  ["文字设置过长", "Label settings are too long."],
+  ["标签数量错误", "Invalid tab count."],
+  ["标签编号无效", "Invalid tab ID."],
+  ["库存总览和设置必须保留", "Dashboard and Settings must stay visible."],
+  ["不可删除管理员", "The admin account cannot be deleted."],
+  ["请先在 Google 表格点击 JX Stock → 初始化", "Choose JX Stock → Initialize inventory in Google Sheets first."],
+  ["登录请求繁忙，请稍后重试", "Sign-in is busy. Try again shortly."],
+  ["数据正在更新，请稍后刷新", "Inventory is updating. Refresh shortly."],
+  ["价钱表已单独编号，请先核对网站商品对应关系再恢复同步", "Price IDs changed. Verify the product mapping before resuming sync."],
+  ["筛选与排序", "Filter and sort"],
+  ["筛选", "Filter"],
+  ["排序", "Sort"],
+  ["清除筛选", "Clear filters"],
+  ["最近优先", "Newest first"],
+  ["最早优先", "Oldest first"],
+  ["数量少到多", "Quantity ↑"],
+  ["数量多到少", "Quantity ↓"],
+  ["编号升序", "ID ↑"],
+  ["编号降序", "ID ↓"],
+  ["库存少到多", "Stock ↑"],
+  ["库存多到少", "Stock ↓"],
+  ["价格低到高", "Price ↑"],
+  ["价格高到低", "Price ↓"],
+  ["名称 A–Z", "Name A–Z"],
+  ["名称 Z–A", "Name Z–A"],
+  ["零库存", "Out of stock"],
+  ["登录库存系统", "Sign in to inventory"],
+  ["使用管理员或员工账号", "Use your admin or staff account"],
+  ["姓名", "Name"],
+  ["密码", "Password"],
+  ["登录", "Sign in"],
+  ["正在登录…", "Signing in…"],
+  ["管理员", "Admin"],
+  ["员工", "Staff"],
+  ["退出", "Sign out"],
+  ["历史记录", "History"],
+  ["操作人", "Staff member"],
+  ["操作类型", "Action type"],
+  ["日期", "Date"],
+  ["今天", "Today"],
+  ["昨天", "Yesterday"],
+  ["本月", "This month"],
+  ["自选日期", "Custom range"],
+  ["开始日期", "Start date"],
+  ["结束日期", "End date"],
+  ["每页", "Per page"],
+  ["清空筛选", "Reset filters"],
+  ["上一页", "Previous"],
+  ["下一页", "Next"],
+  ["库存变动", "Stock change"],
+  ["剩余库存", "Stock left"],
+  ["订货", "Purchase order"],
+  ["放大图片", "Enlarge photo"],
+  ["加货", "Add stock"],
+  ["取货", "Take stock"],
+  ["进货", "Order stock"],
+  ["商品", "Product"],
+  ["商品种类", "Products"],
+  ["商品库存", "Inventory"],
+  ["库存不足", "Low stock"],
+  ["库存健康", "Healthy"],
+  ["显示全部", "Show all"],
+  ["现有库存", "In stock"],
+  ["最低", "Min."],
+  ["状态", "Status"],
+  ["操作", "Actions"],
+  ["待到货", "Pending delivery"],
+  ["笔", "orders"],
+  ["订货记录", "Purchase orders"],
+  ["搜索商品名称或编号", "Search by product name or ID"],
+  ["暂无符合条件的记录", "No matching records"],
+  ["自动刷新 · 30 秒", "Auto-refresh · 30 sec"],
+  ["刷新", "Refresh"],
+  ["已同步", "Synced"],
+  ["同步失败，将自动重试", "Sync failed. Retrying automatically."],
+  ["正在读取库存…", "Loading inventory…"],
+  ["记录订单", "Record order"],
+  ["全部订单", "All orders"],
+  ["进货（待到货）", "Purchase order (pending delivery)"],
+  ["数量", "Quantity"],
+  ["备注 / 单号", "Note / Order no."],
+  ["确认保存", "Save"],
+  ["正在保存…", "Saving…"],
+  ["成功", "Saved"],
+  ["到货", "Receive"],
+  ["修改", "Edit"],
+  ["删除", "Delete"],
+  ["修改订单", "Edit order"],
+  ["删除订单", "Delete order"],
+  ["确认到货后才会增加库存。", "Stock increases when you confirm delivery."],
+  ["确认后增加库存，订单仅保留在 Google 表格。", "Confirming adds stock. The order will remain in Google Sheets only."],
+  ["确认删除并撤销本单的库存变动？", "Delete this order and reverse its stock change?"],
+  ["单价 (RM)", "Unit price (RM)"],
+  ["未设置", "Not set"],
+  ["单价需为非负金额，最多两位小数", "Enter a non-negative price with up to two decimal places."],
+  ["删除商品", "Delete product"],
+  ["恢复商品", "Restore product"],
+  ["已删除商品", "Deleted products"],
+  ["在用商品", "Active products"],
+  ["删除后将隐藏商品并停用二维码，保留库存与记录。", "Deleting hides the product and disables its QR code. Stock and history are retained."],
+  ["恢复后原二维码可继续使用。", "Restoring reactivates the original QR code."],
+  ["请先处理该商品的待到货订单", "Resolve pending deliveries for this product first."],
+  ["商品已删除，请先恢复商品", "Restore this deleted product first."],
+  ["商品状态已变化，请刷新", "Product status changed. Refresh and try again."],
+  ["新增商品", "Add product"],
+  ["编辑商品", "Edit product"],
+  ["名称", "Name"],
+  ["最低数量", "Minimum stock"],
+  ["商品照片", "Product photo"],
+  ["移除照片", "Remove photo"],
+  ["保存后移除", "Removed on save"],
+  ["打印选中项", "Print selected"],
+  ["全选当前列表", "Select all shown"],
+  ["清空", "Clear"],
+  ["已选", "Selected"],
+  ["单独打印", "Print QR"],
+  ["选择商品", "Select product"],
+  ["编辑公司资料", "Edit company"],
+  ["公司名称", "Company name"],
+  ["上传或更换 Logo", "Upload or replace logo"],
+  ["移除 Logo", "Remove logo"],
+  ["界面设置", "Interface settings"],
+  ["编辑标签页", "Edit tabs"],
+  ["编辑界面文字", "Edit labels"],
+  ["留空使用原文，保存后所有员工可见。", "Leave blank for the English default. Saved changes apply to everyone."],
+  ["搜索文字", "Search labels"],
+  ["恢复默认", "Restore defaults"],
+  ["显示", "Show"],
+  ["员工账号", "Staff accounts"],
+  ["添加员工", "Add staff"],
+  ["已启用", "Active"],
+  ["待设置密码", "Password required"],
+  ["改名 / 改密码", "Edit name / password"],
+  ["人员设置", "Staff settings"],
+  ["员工密码", "Staff password"],
+  ["（留空保持原密码）", " (leave blank to keep current password)"],
+  ["删除员工", "Delete staff account"],
+  ["确认删除员工", "Delete account for"],
+  ["？账号将停用，保留历史记录。", "? Access will be disabled. History will be retained."],
+  ["更改管理员密码", "Change admin password"],
+  ["更改密码", "Change password"],
+  ["新密码", "New password"],
+  ["当前管理员密码", "Current admin password"],
+  ["输入新名称，使用箭头排序。取消显示只会隐藏导航入口。库存总览和设置始终保留。", "Rename tabs and use arrows to reorder them. Uncheck Show to hide a tab. Dashboard and Settings stay visible."],
+  ["关闭", "Close"],
+  ["上移", "Move up"],
+  ["下移", "Move down"],
+  ["姓名需为 1–40 个字符", "Enter a name of 1–40 characters."],
+  ["名称需为 1–40 个字符", "Enter a name of 1–40 characters."],
+  ["仅管理员可操作", "Admin access required."],
+  ["无效操作", "Invalid action."],
+  ["仅进货单可确认到货", "Only purchase orders can be received."],
+  ["只能管理现有员工", "Select an existing staff account."],
+  ["标签名称不能重复或超过 20 字", "Use unique tab names of up to 20 characters."],
+  ["登录已结束", "Session ended."],
+  ["二维码对应的商品不存在", "No product found for this QR code."],
+  ["请稍候", "Please wait."],
+  ["请先新增商品", "Add a product first."],
+  ["请换一张较小的照片", "Choose a smaller photo."],
+  ["密码已修改，请重新登录", "Password changed. Sign in again."],
+  ["请选择商品", "Select a product."],
+  ["请从正式部署的网址打印", "Print from the deployed web app."],
+  ["姓名或密码错误，未设置密码请联系管理员", "Incorrect name or password. Contact your admin if you need a password."],
+  ["登录失败次数过多，请五分钟后再试", "Too many attempts. Try again in five minutes."],
+  ["请重新登录", "Please sign in again."],
+  ["数量超出范围或库存不足", "Invalid quantity or insufficient stock."],
+  ["备注最多 200 字", "Notes can contain up to 200 characters."],
+  ["找不到商品", "Product not found."],
+  ["订单已变更或关闭，请刷新", "Order changed or closed. Refresh and try again."],
+  ["管理员密码错误", "Incorrect admin password."],
+  ["数据已更新，请刷新后重试", "Data changed. Refresh and try again."],
+  ["姓名已存在", "Name already in use."],
+  ["新密码不能为空", "New password is required."],
+  ["请设置员工密码", "Set a staff password."],
+  ["照片格式或大小错误", "Invalid photo format or size."],
+  ["密码错误过多，稍后再试", "Too many incorrect attempts. Try again later."],
+  ["操作记录", "Activity log"],
+  ["库存", "Inventory"],
+  ["订单", "Orders"],
+  ["商品与打印", "Products and printing"],
+  ["设置", "Settings"],
+  ["提示", "Messages"],
+  ["库存总览", "Dashboard"],
+  ["订单记录", "Orders"],
+  ["打印 QR", "Print QR"],
+  ["全部", "All"],
+  ["商品名称不能为空", "Product name is required."],
+  ["请更新 Code.gs 并部署新版本", "Update Code.gs and deploy a new version."],
+  ["系统正在处理其他操作，本次请求未执行。请稍后刷新再试。", "Another update is in progress. Please refresh and retry."],
+  ["价钱表有未同步的变更，请等待同步或由所有者点击「导入价钱表变更」", "Pending price sheet edits. Wait for sync or ask the owner to import changes."]])
+const base=key=>english.get(key)||key
+const tr=key=>words.get(key)||base(key)
 const tx=key=>esc(tr(key))
 function message(text){
   const key=String(text).replace(/^Error: /,'')
-  return words.get(key)||text
+  return tr(key)
 }
 let brand=JSON.parse(decodeURIComponent('<?= brand ?>'))
 function logoImage(src){
@@ -159,21 +358,21 @@ fixedLabels()
 function wordEditor(){
   return `<small>${tx('留空使用原文，保存后所有员工可见。')}</small><input type="search" style="width:100%" placeholder="${tx('搜索文字')}" oninput="searchWords(this.value)">
     <div id="dictionary" style="height:40vh;overflow:auto;margin:12px 0">${Object.entries(groups).map(([group,keys])=>
-    `<section><h3>${group}</h3>${keys.map(k=>`<label>${esc(k)}<input data-key="${esc(k)}" maxlength="150" placeholder="${esc(k)}" value="${esc(words.get(k))}"></label>`).join('')}</section>`).join('')}</div>`+
+    `<section><h3>${esc(base(group))}</h3>${keys.map(k=>`<label>${esc(base(k))}<input data-key="${esc(k)}" maxlength="150" placeholder="${esc(base(k))}" value="${esc(words.get(k))}"></label>`).join('')}</section>`).join('')}</div>`+
     btn('恢复默认',"document.querySelectorAll('[data-key]').forEach(el=>el.value='')")
 }
 function searchWords(value){
   for(const section of $('dictionary').children){
     let found=false
     for(const input of section.querySelectorAll('input')){
-      const match=[input.dataset.key,input.value].some(text=>normalized(text).includes(normalized(value)))
+      const match=[base(input.dataset.key),input.value].some(text=>normalized(text).includes(normalized(value)))
       input.parentElement.style.display=match?'':'none'
       found ||= match
     }
     section.hidden=!found
   }
 }
-const tabs=['库存总览','订单记录','编辑商品','打印 QR','设置','操作记录']
+const tabs=['库存总览','订单记录','编辑商品','打印 QR','设置','操作记录'].map(base)
 let s,tab=0,query='',filter='',chosen=new Set(),action,timer,busy=false
 const product=id=>s.products.find(p=>p.id===id)||s.archived?.find(p=>p.id===id)
 const low=p=>p.qty<=p.min
@@ -240,7 +439,7 @@ async function rpc(a,rev=null){
   }
 }
 function synced(){
-  $('sync').textContent=tr('已同步')+' '+new Date().toLocaleTimeString('zh-CN',{hour12:false})
+  $('sync').textContent=tr('已同步')+' '+new Date().toLocaleTimeString('en-MY',{hour12:false})
 }
 let polling=false
 function canPoll(){
@@ -271,6 +470,7 @@ function update(data){
   fixedLabels()
   synced()
   s=data
+  if(s.tabs)s.tabs=s.tabs.map(t=>({...t,name:base(t.name)}))
   if(s.me.admin&&s.tabs&&!s.tabs.some(x=>x.id===5))s.tabs.push(defaultTabs()[5])
   for(const id of chosen)if(!s.products.some(p=>p.id===id))chosen.delete(id)
   $('login').hidden=true
@@ -300,21 +500,21 @@ function orderActions(o){
 function purchaseCell(orders){
   if(!orders.length)return '<div class="purchase">—</div>'
   const total=orders.reduce((sum,o)=>sum+o.qty,0)
-  return `<details class="purchase"><summary>${tx('待到货')} × ${total} · ${orders.length} ${tx('笔')}</summary>
+  return `<details class="purchase"><summary>${tx('待到货')} × ${total} · ${orders.length} ${tx(orders.length===1?'order':'笔')}</summary>
     ${orders.map(o=>`<div class="ticket"><b>${tx('数量')} × ${o.qty}</b> · ${esc(o.by)}
-    <br><small>${new Date(o.date).toLocaleString()}<br>${esc(o.note)}</small>
+    <br><small>${new Date(o.date).toLocaleString('en-MY')}<br>${esc(o.note)}</small>
     <div class="actions">${orderActions(o)}</div></div>`).join('')}</details>`
 }
 function orderRow(o){
   const p=product(o.pid)
-  return `<div class="item">${item(p)}<b>${tx(o.kind==='进货'?'待到货':o.kind)} × ${o.qty}</b><div>${esc(o.by)}<br><small>${new Date(o.date).toLocaleString()}<br>${esc(o.note)}</small></div><div class="actions">${p.archived?tx("商品已删除，请先恢复商品"):orderActions(o)}</div></div>`
+  return `<div class="item">${item(p)}<b>${tx(o.kind==='进货'?'待到货':o.kind)} × ${o.qty}</b><div>${esc(o.by)}<br><small>${new Date(o.date).toLocaleString('en-MY')}<br>${esc(o.note)}</small></div><div class="actions">${p.archived?tx("商品已删除，请先恢复商品"):orderActions(o)}</div></div>`
 }
 function defaultTabs(){return tabs.map((name,id)=>({id,name,hidden:false}))}
 function tabEditor(items){
   return items.map(({id,name,hidden})=>`<div data-tab="${id}" style="margin:12px 0">
     <small>${tabs[id]}</small>
     <div class="row" style="gap:5px">
-      <input style="min-width:80px;flex:1" aria-label="${tabs[id]}名称" required maxlength="20" value="${esc(name)}">
+      <input style="min-width:80px;flex:1" aria-label="${tabs[id]} name" required maxlength="20" value="${esc(name)}">
       <label class="row" style="margin:0;gap:3px;font-size:13px"><input type="checkbox" style="margin:0" ${hidden?'':'checked'} ${id===0||id===4?'disabled':''}>${tx('显示')}</label>
       <button type="button" aria-label="${tx('上移')}" onclick="moveTab(this,-1)">↑</button>
       <button type="button" aria-label="${tx('下移')}" onclick="moveTab(this,1)">↓</button>
@@ -380,10 +580,10 @@ async function drawLog(heading){
     try{
       const rows=await rpc(null,'history')
       if(!root.isConnected)return
-      if(!Array.isArray(rows))throw Error('请更新 Code.gs 并部署新版本')
+      if(!Array.isArray(rows))throw Error('Update Code.gs and deploy a new version.')
       logRows=rows
       logRevision=revision
-    }catch(e){root.textContent=e.message;return}
+    }catch(e){root.textContent=message(e.message);return}
   }
   const select=(id,title,options)=>'<label>'+tx(title)+'<select id="'+id+'">'+options.map(([v,t])=>'<option value="'+esc(v)+'">'+esc(t)+'</option>').join('')+'</select></label>'
   const all=['',tr('全部')]
@@ -435,7 +635,7 @@ async function drawLog(heading){
     const pages=Math.max(1,Math.ceil(rows.length/logSize))
     logPage=Math.min(pages-1,Math.max(0,logPage))
     $('logPage').textContent=(logPage+1)+' / '+pages
-    $('logCount').textContent=rows.length+' '+tr('笔')
+    $('logCount').textContent=rows.length+' '+tr(rows.length===1?'record':'records')
     const buttons=root.querySelectorAll('.logPager button')
     buttons[0].disabled=!logPage
     buttons[1].disabled=logPage===pages-1
@@ -445,7 +645,7 @@ async function drawLog(heading){
       const shade=r.delta>0?'#007259':r.delta<0?'#ba273c':'#415c88'
       return '<article class="logEntry">'+
         item({name:r.name,code:r.code,photo:p?.photo},true)+
-        '<div>'+esc(new Date(r.time).toLocaleString())+'<br>'+esc(r.by)+'</div>'+
+        '<div>'+esc(new Date(r.time).toLocaleString('en-MY'))+'<br>'+esc(r.by)+'</div>'+
         '<div><b style="color:'+shade+'">'+esc(label)+'</b> × '+esc(r.amount)+'<br><small>'+esc(r.note)+'</small></div>'+
         '<div>'+tx('库存变动')+' <b style="color:'+shade+'">'+(r.delta>0?'+':'')+esc(r.delta)+'</b><br>'+tx('剩余库存')+' <b>'+esc(r.balance)+'</b></div></article>'
     }).join('')||'<p>'+tx('暂无符合条件的记录')+'</p>'
@@ -512,7 +712,7 @@ function bindTools(){
     document.querySelector(sort!==undefined?'[data-sort][aria-pressed=true]':'[data-status][aria-pressed=true]')?.focus({preventScroll:true})
   }
 }
-const collator=new Intl.Collator('zh-Hans',{numeric:true,sensitivity:'base'})
+const collator=new Intl.Collator('en-MY',{numeric:true,sensitivity:'base'})
 function sorted(items,orders=false){
   const key=sortBy.replace(/^-/,'')||(orders?'date':'code')
   const direction=sortBy.startsWith('-')||(orders&&!sortBy)?-1:1
@@ -660,7 +860,7 @@ $('form').onsubmit=async e=>{
     if(a.type==='更改密码'){signOut();toast('密码已修改，请重新登录');return}
     update(result)
     modal.close()
-    toast(result.warning||tr(a.type)+' '+tr('成功'))
+    toast(result.warning||tr('成功'))
   }catch(err){$('error').textContent=message(err.message)}
   finally{busy=false;$('save').disabled=false}
 }

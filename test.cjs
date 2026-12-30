@@ -485,7 +485,7 @@ const menuItems=[]
 const menu={addItem(label,fn){menuItems.push([label,fn]);return this},addToUi(){}}
 ctx.SpreadsheetApp.getUi=()=>({createMenu:()=>menu})
 ctx.onOpen()
-assert.ok(menuItems.some(([label,fn])=>label==='以当前价钱表为准并开启自动同步'&&fn==='startJXSync'))
+assert.ok(menuItems.some(([label,fn])=>label==='Use current price sheet and start auto-sync'&&fn==='startJXSync'))
 console.log('Direct sync entry and menu binding passed')
 const longName='商品规格 '.repeat(100).trim()
 const row60={row:60,name:longName,code:'',price:5,qty:7}

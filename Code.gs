@@ -13,17 +13,17 @@ function ledgerHeader_() { return ['时间','操作人','动作','商品ID','商
 
 function onOpen() {
   SpreadsheetApp.getUi().createMenu('JX Stock')
-    .addItem('初始化', 'initializeStock')
-    .addItem('重置管理员密码', 'resetAdminPassword_')
-    .addItem('修复空流水表', 'repairEmptyLedger_')
-    .addItem('分离记录并同步价钱表','splitSheets_')
-    .addItem('统一单价 (RM) 格式','formatUnitPrices')
-    .addItem('同步库存和操作记录','syncReports_')
-    .addItem('以当前价钱表为准并开启自动同步','startJXSync')
-    .addItem('仅重排 C 栏编号（从 001 开始）','resetProductID')
-    .addItem('按价钱表顺序重新编号并同步','renumberPrices_')
-    .addItem('启用价钱表双向同步','enablePriceSync_')
-    .addItem('导入价钱表变更','importPriceChanges_')
+    .addItem('Initialize inventory', 'initializeStock')
+    .addItem('Reset admin password', 'resetAdminPassword_')
+    .addItem('Repair empty ledger', 'repairEmptyLedger_')
+    .addItem('Separate logs and sync prices','splitSheets_')
+    .addItem('Match unit price format (RM)','formatUnitPrices')
+    .addItem('Sync stock and activity log','syncReports_')
+    .addItem('Use current price sheet and start auto-sync','startJXSync')
+    .addItem('Renumber column C only (from 001)','resetProductID')
+    .addItem('Renumber by row and sync','renumberPrices_')
+    .addItem('Enable two-way price sheet sync','enablePriceSync_')
+    .addItem('Import price sheet changes','importPriceChanges_')
     .addToUi()
 }
 
@@ -33,17 +33,17 @@ function initializeStock() {
   const ui = SpreadsheetApp.getUi()
   const props = PropertiesService.getScriptProperties()
   if (props.getProperty('db') || db.getSheetByName('流水')) {
-    ui.alert('已配置数据库或已有流水表，未修改任何数据。')
+    ui.alert('Inventory is already configured or a ledger exists. Nothing changed.')
     return
   }
-  const name = ui.prompt('首位管理员姓名', ui.ButtonSet.OK_CANCEL)
+  const name = ui.prompt('First admin name', ui.ButtonSet.OK_CANCEL)
   if (name.getSelectedButton() !== ui.Button.OK) return
   const person = name.getResponseText().trim()
-  const password = ui.prompt('设置管理员密码（不能为空，输入时可见）', ui.ButtonSet.OK_CANCEL)
+  const password = ui.prompt('Set an admin password. Required and visible as you type.', ui.ButtonSet.OK_CANCEL)
   if (password.getSelectedButton() !== ui.Button.OK) return
   const pw = password.getResponseText()
   if (!person || person.length > 40 || !pw.trim()) {
-    ui.alert('姓名需为 1–40 字，密码不能为空。请重新初始化。')
+    ui.alert('Enter a name of 1–40 characters and a password. Run setup again.')
     return
   }
   const lock=writeLock_('初始化')
@@ -60,7 +60,7 @@ function initializeStock() {
   } finally {
     lock.releaseLock()
   }
-  ui.alert('初始化成功！已创建流水表，可以部署 Web 应用了。')
+  ui.alert('Inventory initialized. You can now deploy the web app.')
 }
 
 function loginBrand_(){
@@ -376,7 +376,7 @@ function stock(a,knownRev,token){
           SpreadsheetApp.flush()
         }catch(err){
           console.warn('报表同步失败',String(err))
-          s.warning='操作已保存，请勿重复提交。请在表格菜单同步库存和操作记录'
+          s.warning='Saved. Do not submit again. Run Sync stock and activity log in Google Sheets.'
         }
       }
     }
@@ -404,22 +404,22 @@ function resetAdminPassword_() {
   const owner = db.getOwner()?.getEmail()
   if (!owner || owner !== Session.getActiveUser().getEmail() ||
       owner !== Session.getEffectiveUser().getEmail()) {
-    ui.alert('无法确认表格所有者身份，请使用所有者账号。')
+    ui.alert('Sign in as the spreadsheet owner.')
     return
   }
   const sh = db.getSheetByName('流水')
   if (!sh || db.getId() !== props.getProperty('db') || !props.getProperty('key')) {
-    ui.alert('未找到匹配的库存配置，请检查是否打开了原始表格。')
+    ui.alert('Inventory configuration not found. Open the original spreadsheet.')
     return
   }
-  if(revision_(sh)<2) return ui.alert('流水表为空，请先检查版本历史或修复空流水表。')
-  const first = ui.prompt('重置管理员密码', '请私下输入新密码，输入时可见。', ui.ButtonSet.OK_CANCEL)
+  if(revision_(sh)<2) return ui.alert('The ledger is empty. Check version history or repair the empty ledger.')
+  const first = ui.prompt('Reset admin password', 'Enter the new password privately. It will be visible.', ui.ButtonSet.OK_CANCEL)
   if (first.getSelectedButton() !== ui.Button.OK) return
   const pw = first.getResponseText()
-  if (!pw.trim()) return ui.alert('密码不能为空，未作修改。')
-  const second = ui.prompt('再次输入新密码（输入时可见）', ui.ButtonSet.OK_CANCEL)
+  if (!pw.trim()) return ui.alert('Password required. Nothing changed.')
+  const second = ui.prompt('Repeat the new password. It will be visible.', ui.ButtonSet.OK_CANCEL)
   if (second.getSelectedButton() !== ui.Button.OK) return
-  if (pw !== second.getResponseText()) return ui.alert('两次密码不一致，未作修改。')
+  if (pw !== second.getResponseText()) return ui.alert('Passwords did not match. Nothing changed.')
   const lock=writeLock_('重置密码')
   try {
     const hash = digest_(pw)
@@ -429,7 +429,7 @@ function resetAdminPassword_() {
   } finally {
     lock.releaseLock()
   }
-  ui.alert('密码已重置。请刷新库存网站，使用新密码。')
+  ui.alert('Password reset. Refresh the website and sign in with your new password.')
 }
 
 // Only the bound spreadsheet owner may restore a missing initial account.
@@ -449,8 +449,8 @@ function repairEmptyLedger_(){
       '表格已有内容或表头不匹配，已停止修复。请检查版本历史。')
   }
   verify()
-  if(ui.alert('仅适用于全新空表','如果曾有商品或订单，请取消并恢复版本历史。确认从零库存开始？',ui.ButtonSet.YES_NO)!==ui.Button.YES)return
-  const input=ui.prompt('输入管理员登录姓名',ui.ButtonSet.OK_CANCEL)
+  if(ui.alert('New empty spreadsheets only','If you previously had stock or orders, cancel and restore version history. Start with zero stock?',ui.ButtonSet.YES_NO)!==ui.Button.YES)return
+  const input=ui.prompt('Admin login name',ui.ButtonSet.OK_CANCEL)
   if(input.getSelectedButton()!==ui.Button.OK)return
   const name=label_(input.getResponseText())
   const lock=writeLock_('修复空表')
@@ -463,7 +463,7 @@ function repairEmptyLedger_(){
     }
     write_(sh,name,'修复空流水表',null,0,null,{staff:[{id:Utilities.getUuid(),name}],actor:db.getOwner().getEmail()})
   }finally{lock.releaseLock()}
-  ui.alert(props.getProperty('hash')?'已恢复管理员账号，请用原密码登录。':'请点击 JX Stock → 重置管理员密码 后登录。')
+  ui.alert(props.getProperty('hash')?'Admin restored. Sign in with the existing password.':'Choose JX Stock → Reset admin password before signing in.')
 }
 
 function linkedSheet_(sh,key){
@@ -496,7 +496,7 @@ function formatUnitPrices() {
   const format=unitPriceFormat_(sheet)
   check_(format,'请先在单价 (RM) 栏填写一笔数字价格，并设置好显示格式')
   sheet.getRange(2,2,sheet.getMaxRows()-1,1).setNumberFormat(format)
-  db.toast('已按第一笔数字价格统一 B 栏格式，金额保持不变','JX Stock',6)
+  db.toast('Column B now matches the first numeric price. Values are unchanged.','JX Stock',6)
 }
 function priceTable_(sheet,products){
   const format=unitPriceFormat_(sheet)||'"RM" #,##0.00'
@@ -535,7 +535,7 @@ function splitSheets_(){
   try{
     arrangeSheets_(db,db.getSheetByName('流水'),props)
   }finally{lock.releaseLock()}
-  ui.alert('分表完成。请点击「同步库存和操作记录」补齐历史记录。')
+  ui.alert('Logs separated. Run Sync stock and activity log to backfill history.')
 }
 function arrangeSheets_(db,sh,props){
   const state=read_(sh)
@@ -700,7 +700,7 @@ function syncReports_(){
       putPhoto_(report,row,photo)
       done++
     }
-    message=done===missing.length?'价钱表库存和操作记录已同步。'+formatMessage:'剩余 '+(missing.length-done)+' 张照片，请再次点击同步库存和操作记录。'
+    message=done===missing.length?'Stock and activity log synced. '+formatMessage:'Remaining photos: '+(missing.length-done)+'. Run Sync stock and activity log again.'
   }finally{gate.releaseLock()}
   SpreadsheetApp.getUi().alert(message)
 }
@@ -754,7 +754,7 @@ function formatPrices_(sheet){
       if(existing){
         props.setProperty('nativePriceTable',existing.tableId)
         if(existing.range.endRowIndex!==Math.max(2,sheet.getLastRow()))resizePrices_(sheet,existing.tableId,sheet.getLastRow())
-        return '已使用 Google 表格原生 Table。'
+        return 'Using the existing Google Sheets table.'
       }
       if(!tables.length&&(!current||props.getProperty('priceFilter')===id)){
         if(current)current.remove()
@@ -764,7 +764,7 @@ function formatPrices_(sheet){
         const added=result.replies?.[0]?.addTable?.table
         if(added)props.setProperty('nativePriceTable',added.tableId)
         props.deleteProperty('priceFilter')
-        return '已创建 Google 表格原生 Table。'
+        return 'Created a Google Sheets table.'
       }
     }catch(err){console.warn('无法自动创建原生表格',String(err))}
   }
@@ -772,7 +772,7 @@ function formatPrices_(sheet){
     sheet.getRange(1,1,height,4).createFilter()
     props.setProperty('priceFilter',id)
   }
-  return '已套用价钱表格式及筛选。'
+  return 'Price formatting and filters applied.'
 }
 
 
@@ -793,22 +793,22 @@ function enablePriceSync_(renumber=false){
   const db=SpreadsheetApp.getActiveSpreadsheet(),ui=SpreadsheetApp.getUi()
   priceOwner_(db)
   if(PropertiesService.getScriptProperties().getProperty('sheetOnlyCodes'))renumber='current'
-  const answer=ui.alert(renumber==='current'?'以当前价钱表为准并开启自动同步':renumber?'按价钱表顺序重新编号并同步':'启用价钱表双向同步',
-    renumber==='current'?'按当前行序从 001 编号。按名称保留原商品，同名按原编号升序逐行对应，请核对二维码。未列商品归档，有待到货进货单的保留。B 空白清除价格，D 空白沿用原库存，新品默认 0。请先备份，继续吗？':
-    renumber?'从上到下按名称匹配，C 栏从 001 重排。新名称会新增商品，B 栏为空会清除价格，D 栏为实际库存。未列商品保留在网站末尾。将启用双向同步，请先备份。继续吗？':
-    '将按价钱表当前内容新增商品、修改名称和价格，并将 D 栏设为实际库存。请先核对表格，确保只有可信管理员有编辑权限。继续吗？',ui.ButtonSet.YES_NO)
+  const answer=ui.alert(renumber==='current'?'Use current price sheet and start auto-sync':renumber?'Renumber by row and sync':'Enable two-way price sheet sync',
+    renumber==='current'?'Renumber from 001 in row order. Products match by name. Duplicates match by old ID order, so check QR codes. Unlisted products are archived unless awaiting delivery. Blank B clears price. Blank D keeps existing stock or sets new items to zero. Back up first. Continue?':
+    renumber?'Renumber from 001 by name and row order. New names create products. Blank B clears prices. D sets stock. Unlisted products remain on the website. Two-way sync will start. Back up first. Continue?':
+    'Import products, names, prices and actual stock from column D. Only trusted admins should have edit access. Continue?',ui.ButtonSet.YES_NO)
   if(answer!==ui.Button.YES)return
   const installed=ScriptApp.getProjectTriggers().some(t=>t.getHandlerFunction()==='priceEdited_'&&t.getTriggerSourceId()===db.getId())
   if(!installed)ScriptApp.newTrigger('priceEdited_').forSpreadsheet(db).onEdit().create()
   const message=importPrices_(db,null,renumber,true)
   PropertiesService.getScriptProperties().setProperty('priceSync','on')
-  ui.alert('双向同步已启用。'+message)
+  ui.alert('Two-way sync enabled. '+message)
 }
 function importPriceChanges_(){
   const db=SpreadsheetApp.getActiveSpreadsheet()
   priceOwner_(db)
   const ui=SpreadsheetApp.getUi()
-  if(ui.alert('导入价钱表变更','按当前价钱表更新所有差异，包括库存数量。继续吗？',ui.ButtonSet.YES_NO)===ui.Button.YES)
+  if(ui.alert('Import price sheet changes','Apply all price sheet changes, including stock counts?',ui.ButtonSet.YES_NO)===ui.Button.YES)
     ui.alert(importPrices_(db))
 }
 function priceEdited_(e){
@@ -820,7 +820,7 @@ function priceEdited_(e){
     check_(e.range.getRow()>1,'请保留第一行表头')
     e.source.toast(importPrices_(e.source,e.range),'JX Stock',6)
   }catch(err){
-    e.source.toast(err.message,'JX Stock · 请核对同步状态',15)
+    e.source.toast(err.message,'JX Stock · Check sync status',15)
     throw err
   }
 }
@@ -938,7 +938,7 @@ function importPrices_(db,range,renumber=false,resume=false){
     const changes=planPriceChanges_(rows,state.products,range?.getRow()??2,range?.getLastRow()??Infinity,renumber,state.orders)
     if(!changes.length){
       if(resume)PropertiesService.getScriptProperties().deleteProperty('sheetOnlyCodes')
-      return '没有需要导入的变更。'
+      return 'No changes to import.'
     }
     const start=sh.getLastRow()+1
     const time=new Date()
@@ -989,9 +989,9 @@ function importPrices_(db,range,renumber=false,resume=false){
       SpreadsheetApp.flush()
     }catch(err){
       console.warn(String(err))
-      return '商品已保存，请点击「同步库存和操作记录」补齐报表。'
+      return 'Products saved. Run Sync stock and activity log to complete reports.'
     }
-    return '新增 '+additions.length+' 件商品，更新 '+(changes.length-additions.length)+' 件商品。'
+    return 'Products added: '+additions.length+'. Updated: '+(changes.length-additions.length)+'.'
   }finally{lock.releaseLock()}
 }
 
@@ -1000,7 +1000,7 @@ function resetProductID(){
   const db=SpreadsheetApp.getActiveSpreadsheet()
   priceOwner_(db)
   const ui=SpreadsheetApp.getUi()
-  if(ui.alert('仅重排 C 栏编号','按价钱表行序从 001 编号，同名分开，空行清除旧编号。网站编号不变，自动导入将暂停。请先备份，继续吗？',ui.ButtonSet.YES_NO)!==ui.Button.YES)return
+  if(ui.alert('Renumber column C only','Number rows from 001, including duplicates. Clear IDs on empty rows. Website IDs stay unchanged and automatic imports pause. Back up first. Continue?',ui.ButtonSet.YES_NO)!==ui.Button.YES)return
   const lock=writeLock_('仅重排 C 栏编号')
   let count=0
   try{
@@ -1017,7 +1017,7 @@ function resetProductID(){
     range.setValues(ids)
     SpreadsheetApp.flush()
   }finally{lock.releaseLock()}
-  ui.alert('已编号 '+count+' 件商品。仅更新价钱表 C 栏，网站未同步。')
+  ui.alert('Products numbered: '+count+'. Only column C changed. The website has not synced.')
 }
 
 
